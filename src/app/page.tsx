@@ -83,7 +83,7 @@ export default function Home() {
           {demoEnabled ? (
             <p style={{ marginTop: 12 }}>
               Just looking?{" "}
-              <Link href="/api/auth/demo">View the demo</Link> with clearly
+              <a href="/api/auth/demo">View the demo</a> with clearly
               fake sample data. No sign-in needed.
             </p>
           ) : null}

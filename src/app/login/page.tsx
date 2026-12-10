@@ -31,7 +31,7 @@ export default function LoginPage() {
         {demoEnabled ? (
           <p>
             Just looking?{" "}
-            <Link href="/api/auth/demo">View the demo</Link> with clearly
+            <a href="/api/auth/demo">View the demo</a> with clearly
             fake sample data.
           </p>
         ) : null}

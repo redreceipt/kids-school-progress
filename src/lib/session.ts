@@ -183,7 +183,7 @@ export async function destroySession(
 
 /** Cookie header value for the session id cookie. */
 export function sessionCookieHeader(sessionId: string): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const secure = process.env.NODE_ENV === "production" ? "Secure" : "";
   return [
     `${SESSION_COOKIE_NAME}=${sessionId}`,
     "Path=/",
@@ -191,12 +191,14 @@ export function sessionCookieHeader(sessionId: string): string {
     "SameSite=Lax",
     `Max-Age=${SESSION_TTL_SECONDS}`,
     secure,
-  ].join("; ");
+  ]
+    .filter(Boolean)
+    .join("; ");
 }
 
 /** Cookie header value that clears the session cookie. */
 export function clearSessionCookieHeader(): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const secure = process.env.NODE_ENV === "production" ? "Secure" : "";
   return [
     `${SESSION_COOKIE_NAME}=`,
     "Path=/",
@@ -204,5 +206,7 @@ export function clearSessionCookieHeader(): string {
     "SameSite=Lax",
     "Max-Age=0",
     secure,
-  ].join("; ");
+  ]
+    .filter(Boolean)
+    .join("; ");
 }
