@@ -10,6 +10,7 @@ import {
   sealJar,
   updateSession,
 } from "@/lib/session";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { refreshSnapshot } from "@/lib/snapshot";
 
 
@@ -22,6 +23,12 @@ const verifyBodySchema = z.object({
  * sent the parent after sign-in. Completes the pending login.
  */
 export async function POST(request: Request) {
+  if (!rateLimit(`verify-ip:${clientIp(request)}`, 10, 15 * 60 * 1000)) {
+    return NextResponse.json(
+      { status: "failed", message: "Too many attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
   const cookieStore = await cookies();
   const sessionId = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const session = await getSession(sessionId);

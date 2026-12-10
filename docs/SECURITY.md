@@ -19,6 +19,10 @@
   route checks the session cookie first.
 - The dashboard is `noindex`, excluded from `robots.txt` and the
   sitemap, so no student data is ever crawled.
+- Each sign-in drives a headless browser and may email the parent a
+  code, so sign-in is limited: 10 attempts per IP per 15 minutes, 5 per
+  email per hour, and 3 sign-in browsers at once (`src/lib/rate-limit.ts`,
+  `src/lib/myscs/browser-login.ts`). The limits are per server process.
 - `.env.local`, `data/`, `snapshots/`, and credential files are
   git-ignored. The repo ships with fixture data only.
 

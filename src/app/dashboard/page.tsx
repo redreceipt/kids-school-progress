@@ -101,12 +101,14 @@ export default async function DashboardPage() {
       </header>
       <main>
         <div className="toolbar">
-          <RefreshButton />
+          <RefreshButton
+            pulledAtIso={cached.pulledAtIso}
+            following={!cached.snapshot || cached.stale || cached.refreshing}
+          />
           <span className="meta">
             {cached.pulledAtIso
               ? `Last pulled ${new Date(cached.pulledAtIso).toLocaleString("en-US")}`
               : "No data pulled yet."}
-            {cached.refreshing ? " · Refreshing…" : ""}
           </span>
         </div>
         {cached.snapshot ? (
@@ -115,10 +117,9 @@ export default async function DashboardPage() {
           <section className="section" aria-label="Loading">
             <h2>Fetching your data</h2>
             <p>
-              Your first pull from the school portal is running in the
-              background. This page will show your kids&apos; grades,
-              assignments, attendance, cafeteria charges, and billing as soon
-              as it lands. Refresh the page in a few seconds.
+              Pulling your kids&apos; grades, assignments, attendance,
+              cafeteria charges, and billing from the school portal. This
+              usually takes about 10 seconds; this page updates by itself.
             </p>
           </section>
         )}

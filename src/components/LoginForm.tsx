@@ -9,8 +9,8 @@ import { useRouter } from "next/navigation";
  * session and is never stored (unless the deployment opted into the
  * credential vault — see docs/SECURITY.md).
  *
- * If the portal asks for a verification code, the form switches to the
- * code step and posts to /api/auth/verify.
+ * If Blackbaud emails a confirmation code, the form switches to the code
+ * step and posts to /api/auth/verify.
  */
 export default function LoginForm() {
   const router = useRouter();
@@ -68,8 +68,16 @@ export default function LoginForm() {
         status?: string;
         message?: string;
       };
+      if (response.status === 202 && data.status === "needs-verification") {
+        setChallengeMessage(data.message ?? null);
+        setCode("");
+        return;
+      }
       if (!response.ok) {
-        setError(data.message ?? "That code was not accepted.");
+        // The sign-in is over; start again from the email and password.
+        setStep("login");
+        setCode("");
+        setError(data.message ?? "That code was not accepted. Please sign in again.");
         return;
       }
       router.push("/dashboard");
@@ -85,8 +93,8 @@ export default function LoginForm() {
     return (
       <form className="form" onSubmit={verify}>
         <p>
-          <strong>Verification code required.</strong>{" "}
-          {challengeMessage ?? "The school portal sent you a code."}
+          <strong>Check your email.</strong>{" "}
+          {challengeMessage ?? "Blackbaud emailed you a 6-digit code."}
         </p>
         <label>
           Verification code
@@ -98,9 +106,7 @@ export default function LoginForm() {
             onChange={(event) => setCode(event.target.value)}
             required
           />
-          <span className="hint">
-            Enter the code the school portal sent you, then continue.
-          </span>
+          <span className="hint">Enter the 6-digit code from the email.</span>
         </label>
         {error ? (
           <p className="notice notice-error" role="alert">
@@ -109,7 +115,7 @@ export default function LoginForm() {
         ) : null}
         <div>
           <button type="submit" className="button" disabled={busy}>
-            {busy ? "Checking…" : "Verify and continue"}
+            {busy ? "Finishing sign-in…" : "Verify and continue"}
           </button>{" "}
           <button
             type="button"
@@ -162,10 +168,15 @@ export default function LoginForm() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </div>
+      {busy ? (
+        <p className="hint" role="status">
+          Signing in to the school portal. This can take up to a minute.
+        </p>
+      ) : null}
       <p className="hint">
         No Sign in with Apple here: the mySCS portal sign-in does not offer
-        it. If the portal asks for a verification code, you will be prompted
-        for it on the next step.
+        it. Blackbaud may email you a 6-digit code to confirm it&apos;s you;
+        you&apos;ll enter it on the next step.
       </p>
     </form>
   );

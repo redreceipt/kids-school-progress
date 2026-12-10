@@ -11,6 +11,7 @@ import {
   sessionCookieHeader,
   userKeyFor,
 } from "@/lib/session";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { refreshSnapshot } from "@/lib/snapshot";
 
 
@@ -35,6 +36,13 @@ function schoolSubdomain(): string {
  * Only the encrypted session cookies are kept afterwards.
  */
 export async function POST(request: Request) {
+  // Each attempt drives a real browser and can email the parent a code.
+  if (!rateLimit(`login-ip:${clientIp(request)}`, 10, 15 * 60 * 1000)) {
+    return NextResponse.json(
+      { status: "failed", message: "Too many sign-in attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -52,6 +60,12 @@ export async function POST(request: Request) {
     );
   }
   const { email, password } = parsed.data;
+  if (!rateLimit(`login-email:${email.toLowerCase()}`, 5, 60 * 60 * 1000)) {
+    return NextResponse.json(
+      { status: "failed", message: "Too many sign-in attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
 
   let subdomain: string;
   try {
@@ -76,6 +90,13 @@ export async function POST(request: Request) {
       password,
     );
     const userKey = userKeyFor(email, subdomain);
+
+    if (result.status === "busy") {
+      return NextResponse.json(
+        { status: "failed", message: result.message },
+        { status: 503 },
+      );
+    }
 
     if (result.status === "failed") {
       return NextResponse.json(

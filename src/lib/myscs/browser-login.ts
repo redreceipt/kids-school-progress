@@ -8,7 +8,8 @@
  * the parent types that code into this app and we enter it for them.
  *
  * A sign-in waiting for that code keeps its browser page (and the password,
- * in memory only) for up to 10 minutes, then is discarded.
+ * in memory only) for up to 10 minutes, then is discarded. At most
+ * MAX_BROWSERS sign-ins (running or waiting for a code) run at once.
  */
 import { randomBytes } from "node:crypto";
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright";
@@ -16,6 +17,7 @@ import type { PortalCookie } from "../session";
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const STEP_TIMEOUT_MS = 60 * 1000;
+const MAX_BROWSERS = 3;
 
 export type BrowserLoginResult =
   | { status: "ok"; jar: PortalCookie[] }
@@ -30,15 +32,31 @@ interface Login {
 }
 
 // globalThis: Next.js route handlers run in separate module realms.
-const store = globalThis as { __kspPendingLogins?: Map<string, Login & { timer: NodeJS.Timeout }> };
+const store = globalThis as {
+  __kspPendingLogins?: Map<string, Login & { timer: NodeJS.Timeout }>;
+  __kspLiveBrowsers?: number;
+};
 const pending = (store.__kspPendingLogins ??= new Map());
 
 export async function startBrowserLogin(
   portalUrl: string,
   email: string,
   password: string,
-): Promise<BrowserLoginResult> {
-  const browser = await chromium.launch();
+): Promise<BrowserLoginResult | { status: "busy"; message: string }> {
+  // Reserve a slot before the first await so concurrent requests can't overshoot.
+  const live = store.__kspLiveBrowsers ?? 0;
+  if (live >= MAX_BROWSERS) {
+    return { status: "busy", message: "Too many people are signing in right now. Try again in a minute." };
+  }
+  store.__kspLiveBrowsers = live + 1;
+  const release = () => {
+    store.__kspLiveBrowsers = (store.__kspLiveBrowsers ?? 1) - 1;
+  };
+  const browser = await chromium.launch().catch((error: unknown) => {
+    release();
+    throw error;
+  });
+  browser.once("disconnected", release);
   try {
     const page = await browser.newPage();
     await page.goto(portalUrl);
@@ -139,7 +157,8 @@ function park(login: Login): BrowserLoginResult {
   return {
     status: "needs-code",
     loginId,
-    message: "Blackbaud emailed you a 6-digit confirmation code. Enter it here.",
+    message:
+      'Blackbaud emailed you a 6-digit code. Look for "Verify your email address" from Blackbaud Authentication Services (check spam too). It expires in 10 minutes.',
   };
 }
 
