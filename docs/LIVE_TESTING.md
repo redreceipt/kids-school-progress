@@ -1,11 +1,8 @@
 # Live testing checklist
 
-This client was written from Blackbaud's published ON API docs
-(https://docs.blackbaud.com/on-api-docs) and the portal's public page
-URLs. It has **not** been run against a real parent account yet. Work
-through this checklist with a real mySCS parent login before trusting a
-live deployment. Nothing here needs the parent's password to leave their
-own machine: do the capture in your own browser, on your own account.
+The client was confirmed against a real parent account in December
+2026. Re-run this checklist after Blackbaud changes the portal, or when
+adding a school. Do any capture in your own browser, on your own account.
 
 ## 0. Prepare
 
@@ -14,7 +11,7 @@ own machine: do the capture in your own browser, on your own account.
    - `SESSION_SECRET` to a throwaway dev value (at least 32 chars)
    - `MYSCS_SCHOOL_SUBDOMAIN` to your school's subdomain
    - Leave `REDIS_URL` unset (memory cache) and `DEMO_MODE=true`.
-2. `npm install && npm run dev`
+2. `npm install && npx playwright install chromium && npm run dev`
 3. Open http://localhost:3000 and confirm the demo link works
    (`/api/auth/demo` shows the clearly-fake sample dashboard).
 
@@ -23,17 +20,15 @@ own machine: do the capture in your own browser, on your own account.
 1. Go to `/login` and sign in with a real mySCS parent email/password.
 2. Expected: the dashboard loads (possibly with warnings at first) and
    a background refresh runs.
-3. If the portal asks for a verification code, the code step should
-   appear. Enter the code from the portal's email/message and confirm
-   the dashboard loads.
-4. If sign-in fails, read the server log: the client logs each step
-   (`[myscs] ...`). A `portal-changed` error means the sign-in page
-   markup moved; capture the page (step 2) and update the form parsing
-   in `src/lib/myscs/parse.ts`.
+3. If Blackbaud emails a 6-digit confirmation code, the code step should
+   appear. Enter the code and confirm the dashboard loads.
+4. If sign-in fails, read the server log (`[auth] ...`, `[myscs] ...`).
+   Sign-in screens are driven by `src/lib/myscs/browser-login.ts`.
 
 ## 2. Capture what the portal actually sends (browser devtools)
 
-Do this once, in your own browser, signed in to the portal directly:
+Only needed when a section breaks. In your own browser, signed in to the
+portal directly:
 
 1. Open the portal at `https://<school>.myschoolapp.com/app/parent?svcid=edu`
    and sign in.
@@ -48,29 +43,16 @@ Do this once, in your own browser, signed in to the portal directly:
 4. Visit the billing page (`/tms-billing/current-bill`) and the
    cafeteria/billing-history views the same way.
 
-## 3. Fill in the endpoint map
+## 3. Update the client
 
-In `src/lib/myscs/endpoints.ts`, replace the `portalJson` nulls with the
-paths captured in step 2, and flip their comments from TO CONFIRM to
-CONFIRMED with the date. Then, in `src/lib/myscs/client.ts`:
-
-- Wire each endpoint into `fetchSnapshot` (add one fetch per section,
-  reusing the existing `request()` helper and cookie jar).
-- Map each response into the snapshot types in `src/lib/types.ts`
-  (field names already match the original dashboard: grades
-  `percent/subject/teacher`, assignments
-  `category/dueDate/dueTime/id/points/status/subject/title`, billing
-  `dueDate/incidentalCents/planCents/totalDueCents`, cafeteria
-  `amountCents/chargeDate/id/item`, parent billing
-  `accountBalanceCents/dueDate/totalDueCents/upcoming/payments`).
-- Validate with `dashboardSnapshotSchema` (already in
-  `src/lib/myscs/parse.ts`); add a parser unit test in
-  `src/__tests__/myscs-parse.test.ts` using a fake response shaped like
-  the real one.
+Endpoints are called in `src/lib/myscs/client.ts`; responses are mapped
+in `src/lib/myscs/portal.ts` (unit-tested in
+`src/__tests__/myscs-portal.test.ts` with fake data shaped like the real
+responses). Update both, keeping test data fake.
 
 ## 4. Verify each dashboard section
 
-After step 3, sign in again and check:
+Sign in and check:
 
 - [ ] Grades show for every child, with the right percents and teachers.
 - [ ] Assignments show, missing work first, with correct due dates.
@@ -130,12 +112,11 @@ After step 3, sign in again and check:
 
 ## Known unknowns (documented, not hidden)
 
-- The exact JSON endpoints the portal web app calls are unconfirmed
-  until step 2 is done. The client currently reads embedded JSON on
-  the portal pages and reports anything it cannot read as a warning.
-- Blackbaud can change the portal markup or login flow without notice.
-  When it does, sign-in fails with a clear `portal-changed` error and
-  the dashboard keeps serving the last good cache.
+- Teacher notes and activities are not loaded yet (the test account had
+  no notes to confirm the shape against).
+- Blackbaud can change the portal or sign-in flow without notice. When
+  it does, sign-in or a section fails with a clear error and the
+  dashboard keeps serving the last good cache.
 - The Blackbaud ON API path (`MYSCS_USE_ON_API=true`) needs
   school-issued API credentials; the token exchange is implemented,
   but the per-section ON API mapping is a follow-up once a school

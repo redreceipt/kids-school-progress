@@ -33,13 +33,9 @@ export interface PortalCookie {
 }
 
 export interface PendingVerification {
-  /** Where the portal asked for the code, e.g. "email" */
-  channel: string | null;
+  /** Id of the sign-in parked in browser-login.ts, waiting for the code. */
+  loginId: string;
   message: string;
-  /** The challenge form, so the code can be posted back to the portal. */
-  formAction: string | null;
-  formMethod: string;
-  formInputs: Record<string, string>;
   /** Epoch ms after which the challenge expires and login must restart. */
   expiresAt: number;
 }

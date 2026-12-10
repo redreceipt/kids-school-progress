@@ -1,7 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { isCredentialStorageEnabled, storeCredentials } from "@/lib/credentials";
-import { MyScsClient } from "@/lib/myscs/client";
+import { startBrowserLogin } from "@/lib/myscs/browser-login";
+import { buildEndpoints } from "@/lib/myscs/endpoints";
 import { isMyScsError, publicMessage } from "@/lib/myscs/errors";
 import {
   createSession,
@@ -67,9 +68,13 @@ export async function POST(request: Request) {
     );
   }
 
-  const client = new MyScsClient({ schoolSubdomain: subdomain });
   try {
-    const result = await client.login(email, password);
+    console.info(`[auth] signing in at ${subdomain}`);
+    const result = await startBrowserLogin(
+      buildEndpoints(subdomain).parentPortal,
+      email,
+      password,
+    );
     const userKey = userKeyFor(email, subdomain);
 
     if (result.status === "failed") {
@@ -79,23 +84,20 @@ export async function POST(request: Request) {
       );
     }
 
-    if (result.status === "needs-verification") {
+    if (result.status === "needs-code") {
       const sessionId = await createSession({
         userKey,
         schoolSubdomain: subdomain,
         demo: false,
-        sealedJar: sealJar(result.jar),
+        sealedJar: null,
         pendingVerification: {
-          channel: result.challenge.channel,
-          message: result.challenge.message,
-          formAction: result.challenge.form?.action ?? null,
-          formMethod: result.challenge.form?.method ?? "post",
-          formInputs: result.challenge.form?.inputs ?? {},
+          loginId: result.loginId,
+          message: result.message,
           expiresAt: Date.now() + 10 * 60 * 1000,
         },
       });
       const response = NextResponse.json(
-        { status: "needs-verification", message: result.challenge.message },
+        { status: "needs-verification", message: result.message },
         { status: 202 },
       );
       response.headers.set("Set-Cookie", sessionCookieHeader(sessionId));

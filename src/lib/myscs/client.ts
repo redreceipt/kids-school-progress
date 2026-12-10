@@ -1,45 +1,32 @@
 /**
- * Server-side mySCS (Blackbaud mySchoolApp) client.
+ * Server-side mySCS (Blackbaud mySchoolApp) data client.
  *
- * What it does:
- * - Logs in with a visiting parent's own mySCS email/password, exactly as
- *   the parent portal's web sign-in does (form POST, cookies, redirects).
- * - Handles the Blackbaud verification-code challenge by returning a
- *   `needs-verification` result the UI surfaces, instead of failing.
- * - Fetches the parent's kids' grades, assignments, attendance, billing,
- *   and cafeteria charges through the portal pages and returns a validated
- *   `DashboardSnapshot`.
- *
- * What it does NOT do:
- * - It never stores the parent's password (see `src/lib/credentials.ts`
- *   for the opt-in vault, off by default). Only the session cookies are
- *   kept, encrypted, in the session record.
- * - It never uses Sign in with Apple: the mySCS portal flow does not
- *   support it.
- *
- * LIVE TESTING REQUIRED: this client was written from Blackbaud's published
- * ON API docs and the portal's public page URLs. Nobody has run it against
- * a real parent account yet. The exact JSON endpoints the portal's web app
- * calls are listed as TO CONFIRM in `src/lib/myscs/endpoints.ts`, and
- * `docs/LIVE_TESTING.md` gives the step-by-step capture procedure. The
- * client is defensive by design: every parse failure becomes a warning or
- * a typed `MyScsError`, never a crash and never silent wrong data.
+ * Sign-in happens in `browser-login.ts`; this client takes the resulting
+ * portal session cookies and reads the same JSON endpoints the parent web
+ * app calls (confirmed against a live parent session, December 2026).
+ * Tuition billing and Odin lunch charges come from Blackbaud TMS using a
+ * token the portal issues. Only the session cookies are kept, encrypted,
+ * in the session record; the password is never stored by default.
  */
 import { MyScsError, publicMessage } from "./errors";
 import { buildEndpoints, type EndpointMap } from "./endpoints";
+import { dashboardSnapshotSchema } from "./parse";
 import {
-  dashboardSnapshotSchema,
-  detectVerificationChallenge,
-  extractJsonScriptBlocks,
-  extractLoginError,
-  extractWindowJson,
-  looksLikePortalHome,
-  parseHtmlForms,
-  type HtmlForm,
-  type VerificationChallenge,
-} from "./parse";
+  countAbsences,
+  mapAssignments,
+  mapCafeteria,
+  mapGrades,
+  mapParentBilling,
+  mapStudentBilling,
+  uniqueChildren,
+  type PortalChild,
+  type PortalClass,
+  type TmsAccounts,
+  type TmsActivity,
+  type TmsUpcoming,
+} from "./portal";
 import type { PortalCookie } from "../session";
-import type { DashboardSnapshot } from "../types";
+import type { DashboardSnapshot, Student } from "../types";
 
 export type FetchImpl = typeof fetch;
 
@@ -52,15 +39,6 @@ export interface MyScsClientOptions {
   /** Seconds to wait for any single portal request. Default: 20. */
   requestTimeoutSeconds?: number;
 }
-
-export type LoginResult =
-  | { status: "ok"; jar: PortalCookie[]; email: string }
-  | {
-      status: "needs-verification";
-      jar: PortalCookie[];
-      challenge: VerificationChallenge;
-    }
-  | { status: "failed"; message: string };
 
 /** Minimal cookie jar: parses Set-Cookie, serializes Cookie headers. */
 export class CookieJar {
@@ -154,12 +132,12 @@ export class MyScsClient {
           redirect: "manual",
           signal: controller.signal,
           headers: {
+            Accept:
+              "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
             ...(init.headers ?? {}),
             Cookie: jar.headerValue(),
             "User-Agent":
               "KidsSchoolProgress/0.1 (+https://github.com/redreceipt/kids-school-progress)",
-            Accept:
-              "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
           },
         });
       } catch (error) {
@@ -193,125 +171,24 @@ export class MyScsClient {
     );
   }
 
-  /**
-   * Sign in with a parent's mySCS email/password. Returns `ok` with the
-   * session cookies, `needs-verification` when Blackbaud asks for a code,
-   * or `failed` with the portal's own message when the credentials are wrong.
-   */
-  async login(email: string, password: string): Promise<LoginResult> {
-    const jar = new CookieJar();
-    this.log(`[myscs] signing in at ${this.endpoints.portalBase}`);
-    const landing = await this.request(this.endpoints.parentPortal, jar);
-    if (looksLikePortalHome(landing.body)) {
-      this.log("[myscs] already signed in (existing session cookie)");
-      return { status: "ok", jar: jar.toArray(), email };
-    }
-    const forms = parseHtmlForms(landing.body);
-    const loginForm =
-      forms.find((form) => form.looksLikeLogin) ?? forms[0] ?? null;
-    if (!loginForm) {
-      throw new MyScsError(
-        "portal-changed",
-        "The school portal sign-in page has no form this app recognizes. See docs/LIVE_TESTING.md.",
-      );
-    }
-    const result = await this.submitLoginForm(
-      loginForm,
-      landing.finalUrl,
+    /** GET a portal JSON endpoint with the parent's session cookies. */
+  private async getJson<T>(path: string, jar: CookieJar): Promise<T> {
+    const { response, body } = await this.request(
+      `${this.endpoints.portalBase}${path}`,
       jar,
-      email,
-      password,
+      { headers: { Accept: "application/json" } },
     );
-    return result;
-  }
-
-  private async submitLoginForm(
-    form: HtmlForm,
-    pageUrl: string,
-    jar: CookieJar,
-    email: string,
-    password: string,
-  ): Promise<LoginResult> {
-    const actionUrl = new URL(form.action || pageUrl, pageUrl).toString();
-    const fields: Record<string, string> = { ...form.inputs };
-    const emailField =
-      Object.keys(fields).find((name) => /user|email|login/i.test(name)) ??
-      "username";
-    const passwordField =
-      Object.keys(fields).find((name) => /pass/i.test(name)) ?? "password";
-    fields[emailField] = email;
-    fields[passwordField] = password;
-    const body = new URLSearchParams(fields).toString();
-    const posted = await this.request(actionUrl, jar, {
-      method: form.method === "post" ? "POST" : "GET",
-      body: form.method === "post" ? body : undefined,
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    });
-    return this.interpretPostLogin(posted.body, jar, email);
-  }
-
-  private interpretPostLogin(
-    html: string,
-    jar: CookieJar,
-    email: string,
-  ): LoginResult {
-    const challenge = detectVerificationChallenge(html);
-    if (challenge) {
-      this.log("[myscs] portal asked for a verification code");
-      return { status: "needs-verification", jar: jar.toArray(), challenge };
+    if (response.status === 401 || response.status === 403) {
+      throw new MyScsError("session-expired", "The school portal session expired.");
     }
-    if (looksLikePortalHome(html)) {
-      this.log("[myscs] sign-in succeeded");
-      return { status: "ok", jar: jar.toArray(), email };
+    if (!response.ok) {
+      throw new MyScsError("endpoint-not-found", `${path.split("?")[0]} answered ${response.status}.`);
     }
-    const error = extractLoginError(html);
-    return {
-      status: "failed",
-      message:
-        error ??
-        "The school portal did not accept the sign-in. Check the email and password and try again.",
-    };
-  }
-
-  /**
-   * Submit the verification code Blackbaud sent the parent. The `jar` is
-   * the one returned by `login` with status `needs-verification`.
-   */
-  async submitVerificationCode(
-    jarCookies: PortalCookie[],
-    code: string,
-    challenge: VerificationChallenge,
-    pageUrl?: string,
-  ): Promise<LoginResult> {
-    const jar = new CookieJar();
-    jar.load(jarCookies);
-    const form = challenge.form;
-    if (!form) {
-      throw new MyScsError(
-        "verification-expired",
-        "The verification step expired or could not be found. Please sign in again.",
-      );
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      throw new MyScsError("unexpected-response", `${path.split("?")[0]} did not return JSON.`);
     }
-    const actionUrl = new URL(
-      form.action || pageUrl || this.endpoints.parentPortal,
-      pageUrl || this.endpoints.parentPortal,
-    ).toString();
-    const fields: Record<string, string> = { ...form.inputs };
-    const codeField =
-      Object.keys(fields).find((name) => /code|otp|verification/i.test(name)) ??
-      "code";
-    fields[codeField] = code.trim();
-    const body = new URLSearchParams(fields).toString();
-    const posted = await this.request(actionUrl, jar, {
-      method: "POST",
-      body,
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    });
-    const result = this.interpretPostLogin(posted.body, jar, "");
-    if (result.status === "failed") {
-      throw new MyScsError("verification-failed", result.message);
-    }
-    return result;
   }
 
   /** End the portal session (best effort; a failed logout is not fatal). */
@@ -328,53 +205,52 @@ export class MyScsClient {
   }
 
   /**
-   * Fetch the full dashboard snapshot for a signed-in parent.
-   * Returns a validated snapshot; sections the portal did not expose are
-   * reported in `warnings` instead of failing the whole refresh.
+   * Fetch the full dashboard snapshot for a signed-in parent from the
+   * portal's JSON endpoints. Sections that fail are reported in `warnings`
+   * instead of failing the whole refresh.
    */
   async fetchSnapshot(jarCookies: PortalCookie[]): Promise<DashboardSnapshot> {
     const jar = new CookieJar();
     jar.load(jarCookies);
     const warnings: string[] = [];
-    const home = await this.request(this.endpoints.parentPortal, jar);
-    if (home.response.status === 401 || home.response.status === 403) {
-      throw new MyScsError(
-        "session-expired",
-        "The school portal session expired. Please sign in again.",
-      );
-    }
-    if (!looksLikePortalHome(home.body)) {
+    const status = await this.getJson<{ TokenValid?: boolean }>(
+      "/api/webapp/userstatus",
+      jar,
+    ).catch(() => null);
+    if (!status?.TokenValid) {
       throw new MyScsError(
         "session-expired",
         "The school portal no longer recognizes this session. Please sign in again.",
       );
     }
-
-    // Layer 1: embedded JSON on the portal pages (what the web app ships).
-    const embedded = [
-      ...extractJsonScriptBlocks(home.body),
-      extractWindowJson(home.body, "__APP_STATE__"),
-      extractWindowJson(home.body, "initialState"),
-      extractWindowJson(home.body, "portalData"),
-    ].filter((value) => value !== null);
-
-    let billingPage: string | null = null;
-    try {
-      const billing = await this.request(this.endpoints.billingCurrent, jar);
-      if (billing.response.ok) billingPage = billing.body;
-      else warnings.push("Billing page did not answer; showing last cached billing.");
-    } catch {
-      warnings.push("Billing page could not be reached; showing last cached billing.");
-    }
-
-    const snapshot = this.mapEmbeddedPayloads(embedded, billingPage, warnings);
-    if (!snapshot) {
-      throw new MyScsError(
-        "unexpected-response",
-        "The school portal answered, but none of its pages contained data in a format this app understands yet. " +
-          "Run the capture steps in docs/LIVE_TESTING.md and fill in the portal JSON endpoints.",
-      );
-    }
+    const context = await this.getJson<{ Children?: PortalChild[] }>("/api/webapp/context", jar);
+    const children = uniqueChildren(context.Children ?? []);
+    const billing = await this.fetchBilling(jar).catch((error: unknown) => {
+      this.log(`[myscs] billing failed: ${error instanceof Error ? error.message : error}`);
+      warnings.push("Billing could not be loaded from the portal.");
+      return null;
+    });
+    const now = new Date();
+    const students = await Promise.all(
+      children.map((child) => this.fetchStudent(child, jar, warnings)),
+    );
+    const snapshot: DashboardSnapshot = {
+      students: students.map((student, index) => ({
+        ...student,
+        billing: billing
+          ? mapStudentBilling(billing.accounts, children[index].Id)
+          : student.billing,
+        cafeteria: billing ? mapCafeteria(billing.activity, children[index], now) : [],
+      })),
+      billingParent: billing
+        ? mapParentBilling(billing.accounts, billing.upcoming, billing.activity)
+        : { totalDueCents: 0, dueDate: null, accountBalanceCents: null, upcoming: [], payments: [] },
+      cafeteriaWeeks: [],
+      notes: [],
+      pulledAtIso: now.toISOString(),
+      demo: false,
+      warnings,
+    };
     const validated = dashboardSnapshotSchema.safeParse(snapshot);
     if (!validated.success) {
       throw new MyScsError(
@@ -385,54 +261,112 @@ export class MyScsClient {
     return validated.data;
   }
 
-  /**
-   * Map whatever embedded payloads the portal pages carried into a
-   * DashboardSnapshot. Returns null when nothing usable was found.
-   * TO CONFIRM against live portal markup (docs/LIVE_TESTING.md step 3).
-   */
-  private mapEmbeddedPayloads(
-    payloads: unknown[],
-    billingPage: string | null,
+  private async fetchStudent(
+    child: PortalChild,
+    jar: CookieJar,
     warnings: string[],
-  ): DashboardSnapshot | null {
-    for (const payload of payloads) {
-      if (typeof payload !== "object" || payload === null) continue;
-      const candidate = payload as Record<string, unknown>;
-      // A payload that already carries the snapshot shape wins outright.
-      if (Array.isArray(candidate.students)) {
-        const parsed = dashboardSnapshotSchema.safeParse({
-          ...candidate,
-          pulledAtIso: new Date().toISOString(),
-          demo: false,
-          warnings,
-        });
-        if (parsed.success) return parsed.data;
+  ): Promise<Student> {
+    const id = child.Id;
+    const firstName = child.NickName || child.FirstName;
+    const attempt = async <T>(label: string, load: () => Promise<T>, fallback: T) => {
+      try {
+        return await load();
+      } catch (error) {
+        this.log(`[myscs] ${label} failed: ${error instanceof Error ? error.message : error}`);
+        warnings.push(`${label} for ${firstName} could not be loaded.`);
+        return fallback;
       }
-      // A portal-shaped payload: { children: [...] } or { students: [...] }
-      // with per-student grade/assignment arrays. Map defensively and let
-      // zod reject anything that does not fit.
-      const rawStudents = candidate.children ?? candidate.students;
-      if (Array.isArray(rawStudents) && rawStudents.length > 0) {
-        const mapped = mapPortalStudents(rawStudents, warnings);
-        if (mapped.length > 0) {
-          return {
-            students: mapped,
-            billingParent: mapPortalBilling(candidate, billingPage, warnings),
-            cafeteriaWeeks: [],
-            notes: [],
-            pulledAtIso: new Date().toISOString(),
-            demo: false,
-            warnings,
-          };
-        }
-      }
-    }
-    if (billingPage) {
-      warnings.push(
-        "Portal pages loaded, but no student data could be read from them yet.",
+    };
+    const levels = await this.getJson<
+      { GradeLevel: string; SchoolYearLabel: string; LevelNum: number; CurrentInd: boolean }[]
+    >(`/api/datadirect/StudentGradeLevelList/?studentUserId=${id}`, jar);
+    const current = levels.find((level) => level.CurrentInd) ?? levels[0];
+    const year = encodeURIComponent(current?.SchoolYearLabel ?? "");
+
+    const grades = await attempt("Grades", async () => {
+      const terms = await this.getJson<
+        { OfferingType: number; DurationId: number; CurrentInd: number }[]
+      >(`/api/DataDirect/StudentGroupTermList/?studentUserId=${id}&schoolYearLabel=${year}&personaId=1`, jar);
+      const durations = terms
+        .filter((term) => term.OfferingType === 1 && term.CurrentInd)
+        .map((term) => term.DurationId)
+        .join(",");
+      const classes = await this.getJson<PortalClass[]>(
+        `/api/datadirect/ParentStudentUserClassesGet?userId=${id}&schoolYearLabel=${year}&memberLevel=3&persona=1&durationList=${durations}&markingPeriodId=`,
+        jar,
       );
-    }
-    return null;
+      return mapGrades(classes);
+    }, []);
+    const assignments = await attempt("Assignments", async () =>
+      mapAssignments(
+        await this.getJson<Record<string, unknown>>(
+          `/api/assignment2/ParentStudentAssignmentCenterGet?studentUserId=${id}`,
+          jar,
+        ),
+      ), []);
+    const absences = await attempt("Attendance", async () =>
+      countAbsences(
+        await this.getJson<{ category_description: string; excuse_count: number }[]>(
+          `/api/datadirect/ParentStudentUserAttendance/?userId=${id}&personaId=1&schoolYearLabel=${year}`,
+          jar,
+        ),
+      ), 0);
+    const infractions = await attempt("Conduct", async () =>
+      (
+        await this.getJson<{ infraction_total: number }[]>(
+          `/api/datadirect/ParentStudentUserConduct?studentUserId=${id}&viewerPersonaId=1&schoolYearLabel=${year}&levelNum=${current?.LevelNum ?? ""}`,
+          jar,
+        )
+      ).reduce((sum, row) => sum + row.infraction_total, 0), 0);
+
+    return {
+      id: String(id),
+      firstName,
+      name: `${firstName} ${child.LastName}`,
+      gradeLabel: current?.GradeLevel ? `Grade ${current.GradeLevel}` : "",
+      classYear: child.GradYear ? `'${child.GradYear.slice(-2)}` : "",
+      grades,
+      assignments,
+      billing: { dueDate: null, planCents: 0, incidentalCents: 0, totalDueCents: 0 },
+      cafeteria: [],
+      absences,
+      infractions,
+      activities: "",
+    };
+  }
+
+  /** Tuition billing lives in Blackbaud TMS, reached with a portal-issued token. */
+  private async fetchBilling(jar: CookieJar) {
+    const [{ Token: scope }, config, access] = await Promise.all([
+      this.getJson<{ Token: string }>("/api/security/servicetoken?scs=tms", jar),
+      this.getJson<{ base_urls: { tms: string } }>("/api/Financials/TmsTenantConfiguration", jar),
+      // Blackbaud ID access token, minted from the portal's auth cookies.
+      this.request("https://sts-sso.myschoolapp.com/oauth2/token", jar, {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json", "X-CSRF": "token_needed" },
+      }).then(({ body }) => (JSON.parse(body) as { access_token: string }).access_token),
+    ]);
+    const tms = async <T>(path: string): Promise<T> => {
+      const response = await this.fetchImpl(`${config.base_urls.tms}/spaui/v1/${path}`, {
+        headers: {
+          Authorization: `Bearer ${access}`,
+          "ON-Scope": scope,
+          scs_code: "tms",
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (!response.ok) {
+        throw new MyScsError("endpoint-not-found", `Billing ${path.split("?")[0]} answered ${response.status}.`);
+      }
+      return (await response.json()) as T;
+    };
+    const [accounts, upcoming, activity] = await Promise.all([
+      tms<TmsAccounts>("payer/accounts/?svcid=edu"),
+      tms<TmsUpcoming>("payer/upcomingduedates?svcid=edu"),
+      tms<{ activity: TmsActivity[] }>("payer/billingactivity?filter=Last60Days&svcid=edu"),
+    ]);
+    return { accounts, upcoming, activity: activity.activity };
   }
 
   // --- Blackbaud ON API (school-issued key/secret) -------------------------
@@ -473,201 +407,6 @@ export class MyScsClient {
       signal: AbortSignal.timeout(this.timeoutMs),
     }).catch(() => undefined);
   }
-}
-
-/**
- * Map portal-shaped student rows into the snapshot's Student type.
- * Unknown or malformed rows are skipped with a warning, never coerced.
- */
-export function mapPortalStudents(
-  rawStudents: unknown[],
-  warnings: string[],
-): DashboardSnapshot["students"] {
-  const students: DashboardSnapshot["students"] = [];
-  for (const raw of rawStudents) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const row = raw as Record<string, unknown>;
-    const firstName =
-      typeof row.firstName === "string"
-        ? row.firstName
-        : typeof row.FirstName === "string"
-          ? row.FirstName
-          : null;
-    const id =
-      typeof row.id === "string" || typeof row.id === "number"
-        ? String(row.id)
-        : typeof row.studentId === "string"
-          ? row.studentId
-          : null;
-    if (!firstName || !id) {
-      warnings.push("Skipped a student row the portal sent without a name or id.");
-      continue;
-    }
-    students.push({
-      id,
-      firstName,
-      name:
-        typeof row.name === "string"
-          ? row.name
-          : typeof row.FullName === "string"
-            ? row.FullName
-            : firstName,
-      gradeLabel: typeof row.gradeLabel === "string" ? row.gradeLabel : "",
-      classYear: typeof row.classYear === "string" ? row.classYear : "",
-      grades: Array.isArray(row.grades)
-        ? row.grades.flatMap((grade) => {
-            if (typeof grade !== "object" || grade === null) return [];
-            const g = grade as Record<string, unknown>;
-            if (typeof g.subject !== "string") return [];
-            return [
-              {
-                subject: g.subject,
-                percent: typeof g.percent === "number" ? g.percent : null,
-                teacher: typeof g.teacher === "string" ? g.teacher : "",
-              },
-            ];
-          })
-        : [],
-      assignments: Array.isArray(row.assignments)
-        ? row.assignments.flatMap((assignment) => {
-            if (typeof assignment !== "object" || assignment === null) return [];
-            const a = assignment as Record<string, unknown>;
-            if (typeof a.title !== "string" || typeof a.dueDate !== "string") {
-              return [];
-            }
-            const status =
-              a.status === "missing" ||
-              a.status === "todo" ||
-              a.status === "done" ||
-              a.status === "late"
-                ? a.status
-                : "todo";
-            return [
-              {
-                id:
-                  typeof a.id === "number" || typeof a.id === "string"
-                    ? a.id
-                    : `${id}-${a.title}`,
-                title: a.title,
-                subject: typeof a.subject === "string" ? a.subject : "",
-                dueDate: a.dueDate,
-                dueTime: typeof a.dueTime === "string" ? a.dueTime : null,
-                points: typeof a.points === "number" ? a.points : null,
-                status,
-                category: typeof a.category === "string" ? a.category : null,
-              },
-            ];
-          })
-        : [],
-      billing:
-        typeof row.billing === "object" && row.billing !== null
-          ? {
-              dueDate:
-                typeof (row.billing as Record<string, unknown>).dueDate === "string"
-                  ? ((row.billing as Record<string, unknown>).dueDate as string)
-                  : null,
-              planCents:
-                typeof (row.billing as Record<string, unknown>).planCents === "number"
-                  ? ((row.billing as Record<string, unknown>).planCents as number)
-                  : 0,
-              incidentalCents:
-                typeof (row.billing as Record<string, unknown>).incidentalCents ===
-                "number"
-                  ? ((row.billing as Record<string, unknown>).incidentalCents as number)
-                  : 0,
-              totalDueCents:
-                typeof (row.billing as Record<string, unknown>).totalDueCents ===
-                "number"
-                  ? ((row.billing as Record<string, unknown>).totalDueCents as number)
-                  : 0,
-            }
-          : { dueDate: null, planCents: 0, incidentalCents: 0, totalDueCents: 0 },
-      cafeteria: Array.isArray(row.cafeteria)
-        ? row.cafeteria.flatMap((charge) => {
-            if (typeof charge !== "object" || charge === null) return [];
-            const c = charge as Record<string, unknown>;
-            if (typeof c.item !== "string" || typeof c.amountCents !== "number") {
-              return [];
-            }
-            return [
-              {
-                id:
-                  typeof c.id === "number" || typeof c.id === "string"
-                    ? c.id
-                    : `${id}-${c.item}`,
-                item: c.item,
-                amountCents: c.amountCents,
-                chargeDate: typeof c.chargeDate === "string" ? c.chargeDate : "",
-              },
-            ];
-          })
-        : [],
-      absences: typeof row.absences === "number" ? row.absences : 0,
-      infractions: typeof row.infractions === "number" ? row.infractions : 0,
-      activities: typeof row.activities === "string" ? row.activities : "",
-    });
-  }
-  return students;
-}
-
-/** Map a portal-shaped billing payload into ParentBilling. */
-export function mapPortalBilling(
-  payload: Record<string, unknown>,
-  _billingPage: string | null,
-  warnings: string[],
-): DashboardSnapshot["billingParent"] {
-  const billing =
-    (payload.billingParent as Record<string, unknown> | undefined) ??
-    (payload.billing as Record<string, unknown> | undefined) ??
-    {};
-  const numberOr = (value: unknown, fallback: number): number =>
-    typeof value === "number" ? value : fallback;
-  if (Object.keys(billing).length === 0) {
-    warnings.push(
-      "Billing totals were not in the portal data; the Billing section shows zeros until the portal endpoints are confirmed.",
-    );
-  }
-  return {
-    totalDueCents: numberOr(billing.totalDueCents, 0),
-    dueDate: typeof billing.dueDate === "string" ? billing.dueDate : null,
-    accountBalanceCents:
-      typeof billing.accountBalanceCents === "number"
-        ? billing.accountBalanceCents
-        : null,
-    upcoming: Array.isArray(billing.upcoming)
-      ? billing.upcoming.flatMap((item) => {
-          if (typeof item !== "object" || item === null) return [];
-          const entry = item as Record<string, unknown>;
-          if (
-            typeof entry.amountCents !== "number" ||
-            typeof entry.date !== "string"
-          ) {
-            return [];
-          }
-          return [{ amountCents: entry.amountCents, date: entry.date }];
-        })
-      : [],
-    payments: Array.isArray(billing.payments)
-      ? billing.payments.flatMap((item) => {
-          if (typeof item !== "object" || item === null) return [];
-          const entry = item as Record<string, unknown>;
-          if (
-            typeof entry.amountCents !== "number" ||
-            typeof entry.date !== "string"
-          ) {
-            return [];
-          }
-          return [
-            {
-              amountCents: entry.amountCents,
-              date: entry.date,
-              description:
-                typeof entry.description === "string" ? entry.description : null,
-            },
-          ];
-        })
-      : [],
-  };
 }
 
 export { publicMessage };

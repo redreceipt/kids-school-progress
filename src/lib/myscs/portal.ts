@@ -1,0 +1,239 @@
+/**
+ * Pure mappers from the portal's JSON (as captured from a live parent
+ * session, December 2026) to the dashboard snapshot types.
+ */
+import type {
+  Assignment,
+  AssignmentStatus,
+  CafeteriaCharge,
+  Grade,
+  ParentBilling,
+  StudentBilling,
+} from "../types";
+
+export interface PortalChild {
+  Id: number;
+  FirstName: string;
+  LastName: string;
+  NickName?: string | null;
+  GradYear?: string | null;
+}
+
+export interface PortalClass {
+  sectionidentifier: string;
+  groupownername: string;
+  /** A number, or a numeric string outside the browser. */
+  cumgrade: number | string | null;
+}
+
+export interface PortalAssignment {
+  AssignmentIndexId: number;
+  ShortDescription: string;
+  GroupName: string;
+  DateDue: string;
+  MaxPoints: number | null;
+  AssignmentType: string | null;
+  AssignmentStatusType: number;
+  MissingInd: number;
+  LateInd: number;
+}
+
+export interface TmsAccounts {
+  total_payer_amount_due: number;
+  payment_due_date: string | null;
+  accounts: {
+    student_id: number;
+    tuition_amount: number;
+    incidental_amount: number;
+    total_amount_due: number;
+  }[];
+}
+
+export interface TmsUpcoming {
+  total_account_balance: number;
+  due_dates: { due_date: string; total_amount_due: number }[];
+}
+
+export interface TmsActivity {
+  date: string;
+  billing_account_names: string[];
+  amount: number;
+  description: string;
+  activity_type: string;
+}
+
+/** The portal lists each child once per role; keep one entry per child. */
+export function uniqueChildren(children: PortalChild[]): PortalChild[] {
+  return [...new Map(children.map((child) => [child.Id, child])).values()];
+}
+
+/** "ES Math 5 - Instructional Groups - Example B" -> "Math" */
+export function subjectName(sectionIdentifier: string): string {
+  return sectionIdentifier
+    .split(" - ")[0]
+    .replace(/^[A-Z]{2}\s+/, "")
+    .replace(/\s+\d+$/, "")
+    .trim();
+}
+
+export function mapGrades(classes: PortalClass[]): Grade[] {
+  return classes.flatMap((section) => {
+    const percent = section.cumgrade === null || section.cumgrade === "" ? NaN : Number(section.cumgrade);
+    if (!Number.isFinite(percent)) return [];
+    return [
+      {
+        subject: subjectName(section.sectionidentifier),
+        percent,
+        teacher: section.groupownername.trim().split(/\s+/).pop() ?? "",
+      },
+    ];
+  });
+}
+
+const ASSIGNMENT_BUCKETS = [
+  "Missing",
+  "Overdue",
+  "DueToday",
+  "DueTomorrow",
+  "DueThisWeek",
+  "DueNextWeek",
+  "DueAfterNextWeek",
+] as const;
+
+/** Missing and upcoming work from ParentStudentAssignmentCenterGet. */
+export function mapAssignments(center: Record<string, unknown>): Assignment[] {
+  const byId = new Map<number, Assignment>();
+  for (const bucket of ASSIGNMENT_BUCKETS) {
+    const items = center[bucket];
+    if (!Array.isArray(items)) continue;
+    for (const item of items as PortalAssignment[]) {
+      if (byId.has(item.AssignmentIndexId)) continue;
+      const due = parsePortalDateTime(item.DateDue);
+      if (!due) continue;
+      byId.set(item.AssignmentIndexId, {
+        id: item.AssignmentIndexId,
+        title: stripHtml(item.ShortDescription),
+        subject: subjectName(item.GroupName),
+        dueDate: due.date,
+        dueTime: due.time,
+        points: item.MaxPoints ? item.MaxPoints : null,
+        status: assignmentStatus(bucket, item),
+        category: item.AssignmentType || null,
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
+function assignmentStatus(bucket: string, item: PortalAssignment): AssignmentStatus {
+  if (bucket === "Missing" || item.MissingInd) return "missing";
+  // 1 = completed, 4 = graded; -1 = to do.
+  if (item.AssignmentStatusType === 1 || item.AssignmentStatusType === 4) return "done";
+  if (bucket === "Overdue" || item.LateInd) return "late";
+  return "todo";
+}
+
+/** "12/10/2026 2:00 PM" -> { date: "2026-12-10", time: "2:00 PM" } */
+export function parsePortalDateTime(value: string): { date: string; time: string | null } | null {
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(.+))?$/.exec(value.trim());
+  if (!match) return null;
+  const [, month, day, year, time] = match;
+  return {
+    date: `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
+    time: time ?? null,
+  };
+}
+
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+/** Plain text from portal HTML; decodes entities, including double-encoded ones. */
+export function stripHtml(html: string): string {
+  let text = html.replace(/<[^>]*>/g, " ");
+  for (let pass = 0; pass < 2; pass += 1) {
+    text = text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, code: string) =>
+      code[0] !== "#"
+        ? (NAMED_ENTITIES[code.toLowerCase()] ?? entity)
+        : String.fromCodePoint(Number.parseInt(code.slice(code[1] === "x" ? 2 : 1), code[1] === "x" ? 16 : 10)),
+    );
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export function countAbsences(
+  attendance: { category_description: string; excuse_count: number }[],
+): number {
+  return attendance
+    .filter((row) => /absen/i.test(row.category_description))
+    .reduce((sum, row) => sum + row.excuse_count, 0);
+}
+
+const cents = (dollars: number): number => Math.round(dollars * 100);
+const isoDate = (value: string | null): string | null =>
+  value && !value.startsWith("0001") ? value.slice(0, 10) : null;
+
+export function mapParentBilling(
+  accounts: TmsAccounts,
+  upcoming: TmsUpcoming,
+  activity: TmsActivity[],
+): ParentBilling {
+  // One payment is split across each child's account; show it as one.
+  const paymentsByDate = new Map<string, number>();
+  for (const row of activity) {
+    if (row.activity_type !== "Payment") continue;
+    const date = row.date.slice(0, 10);
+    paymentsByDate.set(date, (paymentsByDate.get(date) ?? 0) + cents(row.amount));
+  }
+  return {
+    totalDueCents: cents(accounts.total_payer_amount_due),
+    dueDate: isoDate(accounts.payment_due_date),
+    accountBalanceCents: cents(upcoming.total_account_balance),
+    upcoming: upcoming.due_dates.map((due) => ({
+      date: due.due_date.slice(0, 10),
+      amountCents: cents(due.total_amount_due),
+    })),
+    payments: [...paymentsByDate]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, amountCents]) => ({ date, amountCents, description: "Payment" })),
+  };
+}
+
+export function mapStudentBilling(accounts: TmsAccounts, studentId: number): StudentBilling {
+  const account = accounts.accounts.find((row) => row.student_id === studentId);
+  const nonNegative = (dollars: number | undefined) => Math.max(0, cents(dollars ?? 0));
+  return {
+    dueDate: isoDate(accounts.payment_due_date),
+    planCents: nonNegative(account?.tuition_amount),
+    incidentalCents: nonNegative(account?.incidental_amount),
+    totalDueCents: nonNegative(account?.total_amount_due),
+  };
+}
+
+/** Odin lunch charges for one child from the last `days` days, newest first. */
+export function mapCafeteria(
+  activity: TmsActivity[],
+  child: PortalChild,
+  now: Date,
+  days = 30,
+): CafeteriaCharge[] {
+  const names = new Set(
+    [child.FirstName, child.NickName]
+      .filter(Boolean)
+      .map((first) => `${first} ${child.LastName}`.toLowerCase()),
+  );
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+  return activity
+    .filter(
+      (row) =>
+        row.activity_type === "Charge" &&
+        /odin|lunch|cafeteria/i.test(row.description) &&
+        row.date.slice(0, 10) >= since &&
+        row.billing_account_names.some((name) => names.has(name.toLowerCase())),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((row, index) => ({
+      id: `${row.date.slice(0, 10)}-${index}`,
+      item: row.description.replace(/^Charge\s*-\s*/i, "").replace(/^Odin\s*-\s*/i, ""),
+      amountCents: cents(row.amount),
+      chargeDate: row.date.slice(0, 10),
+    }));
+}

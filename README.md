@@ -47,6 +47,7 @@ cp .env.example .env.local
 # MYSCS_SCHOOL_SUBDOMAIN (your school's mySchoolApp subdomain, e.g.
 # southsidechristian for southsidechristian.myschoolapp.com).
 npm install
+npx playwright install chromium   # headless browser used for sign-in
 npm run dev
 ```
 
@@ -65,6 +66,10 @@ npm run lint       # eslint
 ```
 
 ## Deploy on Vercel
+
+> Sign-in drives a headless Chromium (Playwright), which Vercel functions
+> do not ship. Until that is solved, deploy on a VM or container instead:
+> `npm ci && npx playwright install --with-deps chromium && npm run build && npm start`.
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fredreceipt%2Fkids-school-progress)
 
@@ -111,11 +116,12 @@ it instead (see `docs/SECURITY.md`).
 ### Login
 
 A parent signs in with their mySCS email and password on `/login`. The
-server (`src/lib/myscs/client.ts`) performs the same form sign-in a
-browser does against the school's portal: it loads the sign-in page,
-posts the credentials, follows redirects, and keeps the portal's session
-cookies. If the portal asks for a verification code, the parent is
-prompted for it and the code is submitted the same way.
+portal hands sign-in to Blackbaud ID, a JavaScript app behind reCAPTCHA,
+so the server (`src/lib/myscs/browser-login.ts`) signs in with a headless
+browser and keeps the portal's session cookies. When Blackbaud does not
+trust that browser, it emails the parent a 6-digit code; the parent
+enters it on `/login` and the server finishes the sign-in. Data is then
+read from the portal's JSON endpoints (`src/lib/myscs/client.ts`).
 
 There is no Sign in with Apple: the mySCS portal sign-in does not offer
 it.
@@ -187,17 +193,15 @@ Read `docs/SECURITY.md` for the full notes. The short version:
 - `.env.local` and any real data are git-ignored. Never commit
   credentials, session data, or real student data.
 
-## What still needs live testing
+## Live testing status
 
-This client was built from Blackbaud's published ON API docs and the
-portal's public page URLs. It has **not** been run against a real parent
-account yet. Before trusting a live deployment, work through
-[`docs/LIVE_TESTING.md`](docs/LIVE_TESTING.md): sign in with a real
-parent account, capture the portal requests the web app makes, confirm
-the endpoint paths and response shapes, and paste the findings back
-into `src/lib/myscs/endpoints.ts`. The client is defensive on purpose:
-anything it cannot parse becomes a warning on the dashboard or a typed
-error, never silent wrong data.
+Confirmed against a real parent account (December 2026): sign-in
+(including Blackbaud's emailed code), grades, assignments, attendance,
+conduct, billing, and Odin lunch charges; billing totals match the
+portal's billing page. Not yet covered: teacher notes (the test account
+had none) and activities. When Blackbaud changes something, re-check
+with [`docs/LIVE_TESTING.md`](docs/LIVE_TESTING.md). Sections that fail
+to load become dashboard warnings, never silent wrong data.
 
 The Blackbaud ON API (`MYSCS_USE_ON_API=true`) is an alternative for
 schools that have enabled it and issued an API key/secret — but a parent
@@ -228,9 +232,11 @@ src/
     snapshot.ts              # cache-first reads + background refresh
     fixtures.ts              # clearly-fake sample data for the demo
     myscs/
-      client.ts              # server-side portal client (login, fetch, logout)
-      endpoints.ts           # endpoint map (confirmed vs. to-confirm)
-      parse.ts               # defensive HTML/JSON parsers (unit-tested)
+      browser-login.ts       # Blackbaud ID sign-in via headless Chromium
+      client.ts              # portal JSON + TMS billing fetches
+      portal.ts              # pure mappers from portal JSON (unit-tested)
+      endpoints.ts           # portal and ON API base URLs
+      parse.ts               # snapshot validation schema
       errors.ts              # typed errors + user-facing messages
   __tests__/                 # vitest: billing, cache, portal parsing
 docs/
