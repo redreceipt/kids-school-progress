@@ -39,13 +39,14 @@ function score(id: number, title: string, subject: string, daysAgo: number, poin
   };
 }
 
+/** One lunch per past school day (Mon–Fri), newest first. */
 function lunches(startId: number, amounts: number[]): CafeteriaCharge[] {
-  return amounts.map((amountCents, index) => ({
-    id: startId + index,
-    item: "Lunch",
-    amountCents,
-    chargeDate: day(-(1 + index * 2)),
-  }));
+  const date = new Date();
+  return amounts.map((amountCents, index) => {
+    do date.setDate(date.getDate() - 1);
+    while (date.getDay() % 6 === 0);
+    return { id: startId + index, item: "Lunch", amountCents, chargeDate: date.toLocaleDateString("en-CA") };
+  });
 }
 
 /** Two clearly-fake students, for the demo dashboard. */

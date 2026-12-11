@@ -8,6 +8,7 @@ import {
   relativeDayInline,
   shortDate,
   todayIso,
+  weekdayDate,
 } from "@/lib/format";
 import type { Assignment, DashboardSnapshot, Student } from "@/lib/types";
 import KidTabs from "./KidTabs";
@@ -110,7 +111,6 @@ function KidPanel({ student, snapshot, today }: { student: Student; snapshot: Da
     student.gradeLabel,
     `${student.absences} ${student.absences === 1 ? "absence" : "absences"}`,
     student.infractions > 0 ? `${student.infractions} ${student.infractions === 1 ? "infraction" : "infractions"}` : null,
-    student.cafeteria.length > 0 ? `${formatMoney(lunchCents)} lunch, last 30 days` : null,
   ].filter(Boolean);
 
   return (
@@ -185,6 +185,32 @@ function KidPanel({ student, snapshot, today }: { student: Student; snapshot: Da
                   </li>
                 ))}
               </ul>
+            </section>
+          ) : null}
+
+          {student.cafeteria.length > 0 ? (
+            <section className="card" aria-label="Lunch">
+              <h2>Lunch</h2>
+              <p className="figure">{formatMoney(lunchCents)}</p>
+              <p className="row-detail">
+                {student.cafeteria.length} {student.cafeteria.length === 1 ? "charge" : "charges"} in the last 30 days
+              </p>
+              <details>
+                <summary>Charges</summary>
+                <ul className="rows">
+                  {[...student.cafeteria]
+                    .sort((a, b) => b.chargeDate.localeCompare(a.chargeDate))
+                    .map((charge) => (
+                      <li key={`${charge.id}-${charge.chargeDate}`}>
+                        <div>
+                          <span className="row-title">{weekdayDate(charge.chargeDate)}</span>
+                          {charge.item !== "Lunch" ? <span className="row-detail">{charge.item}</span> : null}
+                        </div>
+                        <span className="amount">{formatMoney(charge.amountCents)}</span>
+                      </li>
+                    ))}
+                </ul>
+              </details>
             </section>
           ) : null}
 

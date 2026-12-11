@@ -23,6 +23,11 @@ export function shortDate(isoDate: string): string {
   return new Date(`${isoDate}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/** "Thu, Dec 10" */
+export function weekdayDate(isoDate: string): string {
+  return new Date(`${isoDate}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
 /** "Today", "Tomorrow", "Yesterday", a weekday within the week, else "Dec 18". */
 export function relativeDay(isoDate: string, today = todayIso()): string {
   const days = daysUntil(isoDate, today);
