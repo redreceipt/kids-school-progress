@@ -42,6 +42,15 @@ portal directly:
      into this repo.
 4. Visit the billing page (`/tms-billing/current-bill`) and the
    cafeteria/billing-history views the same way.
+5. For the cafeteria item-name read, also capture the billing page's
+   Recent activity as the refresh sees it: with devtools open on
+   `/tms-billing/current-bill`, note the JSON request that returns the
+   itemized Odin rows (path and one example record, values faked) and
+   the table's DOM structure (which element holds the date, the item
+   name, the amount, and the student, if shown). The reader
+   (`fetchBillingItems`) currently works from the rendered rows and
+   any JSON the page fetches, without knowing either shape for sure;
+   a real capture replaces the guess.
 
 ## 3. Update the client
 
@@ -58,6 +67,16 @@ Sign in and check:
 - [ ] Assignments show, missing work first, with correct due dates.
 - [ ] Attendance shows absences/infractions.
 - [ ] Cafeteria charges show with the right items and amounts.
+      Exact live check for the item-name read: sign in, refresh, open
+      each child's Lunch card and confirm every charge shows its item
+      name (e.g. Water, Pizza Slice PEPPERONI) with the amount
+      matching the portal's Billing > Current bill > Recent activity
+      for that child and date. If a charge still shows only its date
+      and amount, or the dashboard warns that lunch item names could
+      not be loaded, the billing-page read found nothing usable:
+      capture the Recent activity DOM structure and the JSON the page
+      fetched (see section 2, step 5) and record them before changing
+      the reader.
 - [ ] Billing (bottom section) shows current bill, total remaining,
       last paid, upcoming payments, and the per-student breakdown, and
       the numbers match the portal's billing page.
@@ -112,6 +131,20 @@ Sign in and check:
 
 ## Known unknowns (documented, not hidden)
 
+- Cafeteria item names are implemented but not yet live-verified. The
+  TMS billing-activity rows carry no item name ("Charge - Odin -
+  Lunch"), so the refresh also reads the billing page's Recent
+  activity in a headless browser seeded with the portal session
+  (`fetchBillingItems` in `src/lib/myscs/client.ts`): it opens
+  `/tms-billing/current-bill`, captures the JSON the page fetches as
+  it loads, and reads the rendered Odin rows, then merges by student,
+  date, and amount (`mapCafeteria` in `src/lib/myscs/portal.ts`,
+  unit-tested in `src/__tests__/myscs-portal.test.ts`). A charge with
+  no matching row keeps "Lunch", and when the page read finds nothing
+  while the TMS rows have Odin charges, the dashboard warns that
+  lunch item names could not be loaded. The exact DOM structure and
+  JSON endpoint are still unconfirmed: no live capture exists yet, so
+  run the section 4 cafeteria check before trusting the names.
 - Teacher notes and activities are not loaded yet (the test account had
   no notes to confirm the shape against).
 - Blackbaud can change the portal or sign-in flow without notice. When

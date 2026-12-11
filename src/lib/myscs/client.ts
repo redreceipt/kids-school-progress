@@ -8,11 +8,14 @@
  * token the portal issues. Only the session cookies are kept, encrypted,
  * in the session record; the password is never stored by default.
  */
+import { chromium, type Browser } from "playwright";
 import { MyScsError, publicMessage } from "./errors";
 import { buildEndpoints, type EndpointMap } from "./endpoints";
 import { dashboardSnapshotSchema } from "./parse";
 import {
   countAbsences,
+  dedupeBillingItems,
+  extractItemsFromJsonPayloads,
   mapAssignments,
   mapCafeteria,
   mapGrades,
@@ -20,9 +23,11 @@ import {
   mapParentBilling,
   mapScores,
   mapStudentBilling,
+  parseBillingActivityRows,
   recentScores,
   subjectName,
   uniqueChildren,
+  type BillingActivityItem,
   type PortalChild,
   type PortalClass,
   type PortalNote,
@@ -100,6 +105,38 @@ export class CookieJar {
 }
 
 const MAX_REDIRECTS = 5;
+
+/**
+ * Runs inside the billing page in the browser. Returns one entry per row
+ * mentioning Odin, as the row's cell texts. The billing page is the TMS
+ * single-page app, so its Recent activity table only exists after it
+ * renders; table rows come first, and any Odin mention with a dollar
+ * amount is the fallback when the activity is not a table.
+ */
+function extractBillingRows(): { cells: string[] }[] {
+  const textOf = (el: Element): string => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const rows: { cells: string[] }[] = [];
+  for (const row of document.querySelectorAll("tr")) {
+    if (!/odin/i.test(textOf(row))) continue;
+    const cells = [...row.querySelectorAll("td, th")].map((cell) => textOf(cell)).filter(Boolean);
+    if (cells.length >= 2) rows.push({ cells });
+  }
+  if (rows.length > 0) return rows;
+  for (const el of document.querySelectorAll("body *")) {
+    if (rows.length >= 200) break;
+    const text = textOf(el);
+    if (!/odin/i.test(text) || !/\$\s*\d/.test(text)) continue;
+    if (
+      [...el.children].some(
+        (child) => /odin/i.test(textOf(child)) && /\$\s*\d/.test(textOf(child)),
+      )
+    ) {
+      continue;
+    }
+    rows.push({ cells: [text] });
+  }
+  return rows;
+}
 
 export class MyScsClient {
   private readonly endpoints: EndpointMap;
@@ -231,7 +268,7 @@ export class MyScsClient {
     }
     const context = await this.getJson<{ Children?: PortalChild[] }>("/api/webapp/context", jar);
     const children = uniqueChildren(context.Children ?? []);
-    const billing = await this.fetchBilling(jar).catch((error: unknown) => {
+    const billing = await this.fetchBilling(jar, children).catch((error: unknown) => {
       this.log(`[myscs] billing failed: ${error instanceof Error ? error.message : error}`);
       warnings.push("Billing could not be loaded from the portal.");
       return null;
@@ -251,13 +288,26 @@ export class MyScsClient {
     const students = await Promise.all(
       children.map((child) => this.fetchStudent(child, jar, warnings)),
     );
+    // The TMS rows never carry item names, so a refresh that found Odin
+    // charges but no itemized billing-page rows leaves every charge as
+    // "Lunch": say so once instead of silently showing the gap.
+    if (billing && billing.items.length === 0) {
+      const since = new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10);
+      const hasRecentOdin = billing.activity.some(
+        (row) =>
+          row.activity_type === "Charge" &&
+          /odin/i.test(row.description) &&
+          row.date.slice(0, 10) >= since,
+      );
+      if (hasRecentOdin) warnings.push("Lunch item names could not be loaded from the billing page.");
+    }
     const snapshot: DashboardSnapshot = {
       students: students.map((student, index) => ({
         ...student,
         billing: billing
           ? mapStudentBilling(billing.accounts, children[index].Id)
           : student.billing,
-        cafeteria: billing ? mapCafeteria(billing.activity, children[index], now) : [],
+        cafeteria: billing ? mapCafeteria(billing.activity, children[index], now, 30, billing.items) : [],
       })),
       billingParent: billing
         ? mapParentBilling(billing.accounts, billing.upcoming, billing.activity)
@@ -376,7 +426,7 @@ export class MyScsClient {
   }
 
   /** Tuition billing lives in Blackbaud TMS, reached with a portal-issued token. */
-  private async fetchBilling(jar: CookieJar) {
+  private async fetchBilling(jar: CookieJar, children: PortalChild[]) {
     const [{ Token: scope }, config, access] = await Promise.all([
       this.getJson<{ Token: string }>("/api/security/servicetoken?scs=tms", jar),
       this.getJson<{ base_urls: { tms: string } }>("/api/Financials/TmsTenantConfiguration", jar),
@@ -406,7 +456,84 @@ export class MyScsClient {
       tms<TmsUpcoming>("payer/upcomingduedates?svcid=edu"),
       tms<{ activity: TmsActivity[] }>("payer/billingactivity?filter=Last60Days&svcid=edu"),
     ]);
-    return { accounts, upcoming, activity: activity.activity };
+    // The TMS activity rows carry no item name ("Charge - Odin - Lunch"),
+    // so read the itemized rows off the billing page's Recent activity
+    // in the same signed-in session. Only worth a browser when there is
+    // an Odin charge to name; a failed read leaves items empty and the
+    // charges keep "Lunch".
+    const hasOdin = activity.activity.some(
+      (row) => row.activity_type === "Charge" && /odin/i.test(row.description),
+    );
+    const items = hasOdin ? await this.fetchBillingItems(jar, children) : [];
+    return { accounts, upcoming, activity: activity.activity, items };
+  }
+
+  /**
+   * Itemized Odin rows from the billing page (the TMS single-page app at
+   * {portalBase}/tms-billing/current-bill), read in a headless browser
+   * seeded with the portal session cookies. The page's own JSON is
+   * captured as it loads too: if the app fetches itemized rows, they are
+   * taken from the response instead of the rendered table. Best effort
+   * only; any failure returns [] and the caller keeps "Lunch".
+   */
+  private async fetchBillingItems(jar: CookieJar, children: PortalChild[]): Promise<BillingActivityItem[]> {
+    let browser: Browser | null = null;
+    try {
+      browser = await chromium.launch();
+      const context = await browser.newContext();
+      const portalHost = new URL(this.endpoints.portalBase).host;
+      await context.addCookies(
+        jar.toArray().map((cookie) => ({
+          name: cookie.name,
+          value: cookie.value,
+          domain: cookie.domain ?? portalHost,
+          path: cookie.path ?? "/",
+          expires: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+        })),
+      );
+      const page = await context.newPage();
+      const jsonPayloads: unknown[] = [];
+      page.on("response", (response) => {
+        if (jsonPayloads.length >= 20) return;
+        const type = response.headers()["content-type"] ?? "";
+        if (!type.includes("application/json")) return;
+        const length = Number(response.headers()["content-length"] ?? 0);
+        if (length > 1_000_000) return;
+        void response
+          .json()
+          .then((body) => {
+            jsonPayloads.push(body);
+          })
+          .catch(() => undefined);
+      });
+      await page.goto(`${this.endpoints.portalBase}/tms-billing/current-bill`, {
+        waitUntil: "domcontentloaded",
+        timeout: this.timeoutMs,
+      });
+      await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => undefined);
+      await page
+        .getByText(/recent activity/i)
+        .first()
+        .waitFor({ timeout: 10000 })
+        .catch(() => undefined);
+      // Let any in-flight JSON responses land before reading them.
+      await page.waitForTimeout(500);
+      const now = new Date();
+      const childNames = children.flatMap((child) =>
+        [child.FirstName, child.NickName]
+          .filter(Boolean)
+          .map((first) => `${first} ${child.LastName}`),
+      );
+      const rows = await page.evaluate(extractBillingRows).catch(() => []);
+      const fromDom = parseBillingActivityRows(rows, childNames, now);
+      const fromJson = extractItemsFromJsonPayloads(jsonPayloads, childNames, now);
+      return dedupeBillingItems([...fromJson, ...fromDom]);
+    } catch (error) {
+      this.log(`[myscs] billing items failed: ${error instanceof Error ? error.message : error}`);
+      return [];
+    } finally {
+      await browser?.close().catch(() => undefined);
+    }
   }
 
   // --- Blackbaud ON API (school-issued key/secret) -------------------------
