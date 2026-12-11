@@ -36,7 +36,7 @@ export default function LoginForm() {
         status?: string;
         message?: string;
       };
-      if (response.status === 202 && data.status === "needs-verification") {
+      if (data.status === "needs-verification") {
         setChallengeMessage(data.message ?? "Enter the verification code.");
         setStep("verify");
         return;
@@ -68,7 +68,7 @@ export default function LoginForm() {
         status?: string;
         message?: string;
       };
-      if (response.status === 202 && data.status === "needs-verification") {
+      if (data.status === "needs-verification") {
         setChallengeMessage(data.message ?? null);
         setCode("");
         return;
@@ -91,62 +91,62 @@ export default function LoginForm() {
 
   if (step === "verify") {
     return (
-      <form className="form" onSubmit={verify}>
-        <p>
-          <strong>Check your email.</strong>{" "}
-          {challengeMessage ?? "Blackbaud emailed you a 6-digit code."}
-        </p>
-        <label>
-          Verification code
-          <input
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            required
-          />
-          <span className="hint">Enter the 6-digit code from the email.</span>
-        </label>
+      <form className="auth-form" onSubmit={verify}>
+        <div className="auth-step">
+          <h2>Check your email</h2>
+          <p>{challengeMessage ?? "Blackbaud emailed you a 6-digit code."}</p>
+        </div>
+        <input
+          className="code-input"
+          aria-label="Verification code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          placeholder="000000"
+          autoFocus
+          value={code}
+          onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
+          required
+        />
         {error ? (
-          <p className="notice notice-error" role="alert">
+          <p className="auth-error" role="alert">
             {error}
           </p>
         ) : null}
-        <div>
-          <button type="submit" className="button" disabled={busy}>
-            {busy ? "Finishing sign-in…" : "Verify and continue"}
-          </button>{" "}
-          <button
-            type="button"
-            className="button button-secondary"
-            disabled={busy}
-            onClick={() => setStep("login")}
-          >
-            Back to sign-in
-          </button>
-        </div>
+        <button type="submit" className="button button-block" disabled={busy || code.length < 6}>
+          {busy ? <Spinner label="Verifying…" /> : "Continue"}
+        </button>
+        <button
+          type="button"
+          className="link-button"
+          disabled={busy}
+          onClick={() => {
+            setStep("login");
+            setCode("");
+            setError(null);
+          }}
+        >
+          Start over
+        </button>
       </form>
     );
   }
 
   return (
-    <form className="form" onSubmit={signIn}>
-      <label>
+    <form className="auth-form" onSubmit={signIn}>
+      <label className="field">
         mySCS email
         <input
           type="email"
           autoComplete="username"
+          autoFocus
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           required
         />
-        <span className="hint">
-          The email you use to sign in to the mySCS parent portal.
-        </span>
       </label>
-      <label>
-        mySCS password
+      <label className="field">
+        Password
         <input
           type="password"
           autoComplete="current-password"
@@ -154,30 +154,24 @@ export default function LoginForm() {
           onChange={(event) => setPassword(event.target.value)}
           required
         />
-        <span className="hint">
-          Used once to sign in to the school portal. It is not stored.
-        </span>
       </label>
       {error ? (
-        <p className="notice notice-error" role="alert">
+        <p className="auth-error" role="alert">
           {error}
         </p>
       ) : null}
-      <div>
-        <button type="submit" className="button" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-      </div>
-      {busy ? (
-        <p className="hint" role="status">
-          Signing in to the school portal. This can take up to a minute.
-        </p>
-      ) : null}
-      <p className="hint">
-        No Sign in with Apple here: the mySCS portal sign-in does not offer
-        it. Blackbaud may email you a 6-digit code to confirm it&apos;s you;
-        you&apos;ll enter it on the next step.
-      </p>
+      <button type="submit" className="button button-block" disabled={busy}>
+        {busy ? <Spinner label="Signing in…" /> : "Sign in"}
+      </button>
     </form>
+  );
+}
+
+function Spinner({ label }: { label: string }) {
+  return (
+    <span className="spinner-label" role="status">
+      <span className="spinner" aria-hidden="true" />
+      {label}
+    </span>
   );
 }

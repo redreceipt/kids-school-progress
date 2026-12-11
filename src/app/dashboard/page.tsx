@@ -2,9 +2,12 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { after, connection } from "next/server";
+import type { ReactNode } from "react";
 import Dashboard from "@/components/Dashboard";
+import Logo from "@/components/Logo";
 import RefreshButton from "@/components/RefreshButton";
 import { sampleSnapshot } from "@/lib/fixtures";
+import { updatedAt } from "@/lib/format";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/session";
 import {
   readCachedSnapshot,
@@ -15,7 +18,7 @@ import {
 
 /**
  * The logged-in dashboard is NEVER indexed: no robots entry, no sitemap
- * entry, and this metadata block. Only / and /login are public.
+ * entry, and this metadata block. Only / is public.
  *
  * It is also inherently per-request (it reads the session cookie), so
  * `instant = false` exempts it from Next.js instant-navigation
@@ -31,13 +34,13 @@ export const metadata: Metadata = {
 export default async function DashboardPage() {
   // Wait for the incoming request before rendering anything: this page
   // is per-parent and must never be served as a prerendered shell. In
-  // particular, `redirect("/login")` below must reach the browser as a
+  // particular, `redirect("/")` below must reach the browser as a
   // real redirect for signed-out visitors, not an error shell.
   await connection();
   const cookieStore = await cookies();
   const sessionId = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const session = await getSession(sessionId);
-  if (!session) redirect("/login");
+  if (!session) redirect("/");
 
   const cached = await readCachedSnapshot(session.userKey);
 
@@ -49,25 +52,9 @@ export default async function DashboardPage() {
       await writeSnapshot(session.userKey, snapshot);
     }
     return (
-      <div className="container">
-        <header className="site-header">
-          <div>
-            <h1>Dashboard</h1>
-            <p>
-              <span className="badge badge-demo">Sample data</span> This is
-              the demo. Names, grades, and amounts are invented.
-            </p>
-          </div>
-          <form action="/api/auth/logout" method="post">
-            <button type="submit" className="button button-secondary">
-              Sign out
-            </button>
-          </form>
-        </header>
-        <main>
-          <Dashboard snapshot={snapshot} />
-        </main>
-      </div>
+      <Shell demo>
+        <Dashboard snapshot={snapshot} />
+      </Shell>
     );
   }
 
@@ -81,49 +68,58 @@ export default async function DashboardPage() {
   }
 
   return (
-    <div className="container">
-      <header className="site-header">
-        <div>
-          <h1>Dashboard</h1>
-          <p>
-            {cached.snapshot
-              ? cached.stale
-                ? "Showing your last saved data while a fresh pull runs."
-                : "Up to date."
-              : "Pulling your kids' data from the school portal…"}
-          </p>
-        </div>
-        <form action="/api/auth/logout" method="post">
-          <button type="submit" className="button button-secondary">
-            Sign out
-          </button>
-        </form>
-      </header>
-      <main>
-        <div className="toolbar">
+    <Shell
+      actions={
+        <>
+          {cached.pulledAtIso ? (
+            <span className="updated">Updated {updatedAt(cached.pulledAtIso)}</span>
+          ) : null}
           <RefreshButton
             pulledAtIso={cached.pulledAtIso}
             following={!cached.snapshot || cached.stale || cached.refreshing}
           />
-          <span className="meta">
-            {cached.pulledAtIso
-              ? `Last pulled ${new Date(cached.pulledAtIso).toLocaleString("en-US")}`
-              : "No data pulled yet."}
-          </span>
+        </>
+      }
+    >
+      {cached.snapshot ? (
+        <Dashboard snapshot={cached.snapshot} />
+      ) : (
+        <section className="card loading" aria-label="Loading">
+          <span className="spinner" aria-hidden="true" />
+          Getting your kids&apos; latest from the school portal…
+        </section>
+      )}
+    </Shell>
+  );
+}
+
+function Shell({
+  demo = false,
+  actions,
+  children,
+}: {
+  demo?: boolean;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="page">
+      <header className="topbar">
+        <span className="brand">
+          <Logo size={28} />
+          Kids School Progress
+          {demo ? <span className="tag">Demo</span> : null}
+        </span>
+        <div className="topbar-actions">
+          {actions}
+          <form action="/api/auth/logout" method="post">
+            <button type="submit" className="link-button">
+              Sign out
+            </button>
+          </form>
         </div>
-        {cached.snapshot ? (
-          <Dashboard snapshot={cached.snapshot} />
-        ) : (
-          <section className="section" aria-label="Loading">
-            <h2>Fetching your data</h2>
-            <p>
-              Pulling your kids&apos; grades, assignments, attendance,
-              cafeteria charges, and billing from the school portal. This
-              usually takes about 10 seconds; this page updates by itself.
-            </p>
-          </section>
-        )}
-      </main>
+      </header>
+      <main>{children}</main>
     </div>
   );
 }

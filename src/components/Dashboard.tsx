@@ -1,293 +1,333 @@
 import { billingSummary } from "@/lib/billing";
 import {
   daysUntil,
-  formatDate,
-  formatDateTime,
   formatMoney,
   formatPercent,
+  gradeTone,
+  relativeDay,
+  relativeDayInline,
+  shortDate,
+  todayIso,
 } from "@/lib/format";
-import type { Assignment, DashboardSnapshot } from "@/lib/types";
-import Section from "./Section";
+import type { Assignment, DashboardSnapshot, Student } from "@/lib/types";
+import KidTabs from "./KidTabs";
 
-function missingFirst(a: Assignment, b: Assignment): number {
-  if (a.status === "missing" && b.status !== "missing") return -1;
-  if (a.status !== "missing" && b.status === "missing") return 1;
-  return a.dueDate.localeCompare(b.dueDate);
+const LOW_PERCENT = 80;
+
+interface AttentionItem {
+  key: string;
+  who: string | null;
+  text: string;
+  detail: string;
+  tone: "bad" | "low" | "info";
 }
 
-function dueLabel(assignment: Assignment): string {
-  const days = daysUntil(assignment.dueDate);
-  const when =
-    days === null
-      ? formatDate(assignment.dueDate)
-      : days < 0
-        ? `${formatDate(assignment.dueDate)} (${Math.abs(days)}d overdue)`
-        : days === 0
-          ? `${formatDate(assignment.dueDate)} (today)`
-          : `${formatDate(assignment.dueDate)} (in ${days}d)`;
-  const points =
-    assignment.points === null ? "" : ` · ${assignment.points} pts`;
-  const time = assignment.dueTime ? ` · due ${assignment.dueTime}` : "";
-  return `${when}${points}${time}`;
+/** What a parent should act on, across all kids. */
+function attentionItems(snapshot: DashboardSnapshot, today: string): AttentionItem[] {
+  const items: AttentionItem[] = [];
+  for (const student of snapshot.students) {
+    for (const work of student.assignments) {
+      if (work.status === "missing" || work.status === "late") {
+        items.push({
+          key: `w-${student.id}-${work.id}`,
+          who: student.firstName,
+          text: `${work.status === "missing" ? "Missing" : "Late"}: ${work.title}`,
+          detail: `${work.subject} · was due ${relativeDayInline(work.dueDate, today)}`,
+          tone: "bad",
+        });
+      }
+    }
+    for (const score of student.recentScores ?? []) {
+      if (score.percent !== null && score.percent < LOW_PERCENT && daysUntil(score.date, today) >= -7) {
+        items.push({
+          key: `s-${student.id}-${score.id}`,
+          who: student.firstName,
+          text: `${score.title}: ${score.points}/${score.maxPoints} (${formatPercent(score.percent)})`,
+          detail: `${score.subject} · ${shortDate(score.date)}`,
+          tone: "low",
+        });
+      }
+    }
+    for (const grade of student.grades) {
+      if (grade.percent !== null && grade.percent < LOW_PERCENT) {
+        items.push({
+          key: `g-${student.id}-${grade.subject}`,
+          who: student.firstName,
+          text: `${grade.subject} is at ${formatPercent(grade.percent)}`,
+          detail: grade.teacher ? `Class grade · ${grade.teacher}` : "Class grade",
+          tone: "low",
+        });
+      }
+    }
+  }
+  for (const note of snapshot.notes) {
+    if (daysUntil(note.noteDate, today) >= -7) {
+      items.push({
+        key: `n-${note.id}`,
+        who: note.studentFirstName,
+        text: note.title,
+        detail: `Note from ${note.author}`,
+        tone: "info",
+      });
+    }
+  }
+  const next = snapshot.billingParent.upcoming.find((payment) => payment.date >= today);
+  if (next && daysUntil(next.date, today) <= 7) {
+    items.push({
+      key: "bill",
+      who: null,
+      text: `${formatMoney(next.amountCents)} payment due ${relativeDayInline(next.date, today)}`,
+      detail: shortDate(next.date),
+      tone: "info",
+    });
+  }
+  return items;
 }
 
-/**
- * The dashboard body. Section order is deliberate: Grades, Assignments,
- * Attendance, Cafeteria, Teacher Notes, and Billing last, styled exactly
- * like the other sections. No billing appears at the top.
- */
-export default function Dashboard({ snapshot }: { snapshot: DashboardSnapshot }) {
-  const billing = billingSummary(snapshot);
-  const missingCount = snapshot.students.reduce(
-    (sum, student) =>
-      sum + student.assignments.filter((a) => a.status === "missing").length,
-    0,
-  );
+function dueGroups(assignments: Assignment[], today: string): { label: string; items: Assignment[]; overdue: boolean }[] {
+  const open = assignments
+    .filter((work) => work.status !== "done")
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const overdue = open.filter((work) => work.status === "missing" || work.status === "late" || work.dueDate < today);
+  const groups: { label: string; items: Assignment[]; overdue: boolean }[] = [];
+  if (overdue.length > 0) groups.push({ label: "Overdue", items: overdue, overdue: true });
+  for (const work of open) {
+    if (overdue.includes(work) || daysUntil(work.dueDate, today) > 14) continue;
+    const label = relativeDay(work.dueDate, today);
+    const group = groups.find((g) => g.label === label);
+    if (group) group.items.push(work);
+    else groups.push({ label, items: [work], overdue: false });
+  }
+  return groups;
+}
+
+function KidPanel({ student, snapshot, today }: { student: Student; snapshot: DashboardSnapshot; today: string }) {
+  const groups = dueGroups(student.assignments, today);
+  const scores = (student.recentScores ?? []).slice(0, 8);
+  const notes = snapshot.notes.filter((note) => note.studentId === student.id);
+  const lunchCents = student.cafeteria.reduce((sum, charge) => sum + charge.amountCents, 0);
+  const facts = [
+    student.gradeLabel,
+    `${student.absences} ${student.absences === 1 ? "absence" : "absences"}`,
+    student.infractions > 0 ? `${student.infractions} ${student.infractions === 1 ? "infraction" : "infractions"}` : null,
+    student.cafeteria.length > 0 ? `${formatMoney(lunchCents)} lunch, last 30 days` : null,
+  ].filter(Boolean);
 
   return (
-    <>
-      {snapshot.warnings.length > 0 ? (
-        <div className="notice" role="status">
-          <strong>Some data could not be loaded on the last refresh:</strong>
-          <ul>
-            {snapshot.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+    <div className="kid">
+      <p className="kid-facts">{facts.join(" · ")}</p>
+      <div className="kid-grid">
+        <section className="card" aria-label="Due">
+          <h2>Due</h2>
+          {groups.length === 0 ? (
+            <p className="empty">Nothing due in the next two weeks.</p>
+          ) : (
+            groups.map((group) => (
+              <div key={group.label} className="group">
+                <h3 className={group.overdue ? "tone-bad" : undefined}>{group.label}</h3>
+                <ul className="rows">
+                  {group.items.map((work) => (
+                    <li key={work.id}>
+                      <div>
+                        <span className="row-title">{work.title}</span>
+                        <span className="row-detail">
+                          {work.subject}
+                          {group.overdue ? ` · due ${shortDate(work.dueDate)}` : ""}
+                          {work.points ? ` · ${work.points} pts` : ""}
+                        </span>
+                      </div>
+                      {work.status === "missing" ? <span className="tag tag-bad">Missing</span> : null}
+                      {work.status === "late" ? <span className="tag tag-bad">Late</span> : null}
+                      {work.status === "todo" && work.category === "Assessments" ? <span className="tag">Test</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          )}
+        </section>
 
-      <Section
-        title="Grades"
-        description="Current percent by subject for each child."
-      >
-        {snapshot.students.map((student) => (
-          <div className="student-block" key={student.id}>
-            <h3>{student.firstName}</h3>
-            <p className="student-meta">{student.gradeLabel}</p>
+        <div className="stack">
+          <section className="card" aria-label="Grades">
+            <h2>Grades</h2>
             {student.grades.length === 0 ? (
-              <p>No grades posted yet.</p>
+              <p className="empty">No grades posted yet.</p>
             ) : (
-              <ul className="grade-grid">
+              <ul className="rows">
                 {student.grades.map((grade) => (
-                  <li key={`${student.id}-${grade.subject}`}>
-                    <span className="percent">
-                      {formatPercent(grade.percent)}
-                    </span>
-                    <span className="subject">{grade.subject}</span>
-                    <span className="teacher">{grade.teacher}</span>
+                  <li key={grade.subject}>
+                    <div>
+                      <span className="row-title">{grade.subject}</span>
+                      <span className="row-detail">{grade.teacher}</span>
+                    </div>
+                    <span className={`percent tone-${gradeTone(grade.percent)}`}>{formatPercent(grade.percent)}</span>
                   </li>
                 ))}
               </ul>
             )}
-          </div>
-        ))}
-      </Section>
+          </section>
 
-      <Section
-        title="Assignments"
-        description={
-          missingCount > 0
-            ? `${missingCount} missing assignment${missingCount === 1 ? "" : "s"} across your kids. Missing work is listed first.`
-            : "Upcoming work for each child. Nothing is missing."
-        }
-      >
-        {snapshot.students.map((student) => {
-          const sorted = [...student.assignments].sort(missingFirst);
-          return (
-            <div className="student-block" key={student.id}>
-              <h3>{student.firstName}</h3>
-              {sorted.length === 0 ? (
-                <p>No assignments listed.</p>
-              ) : (
-                <ul className="assignment-list">
-                  {sorted.map((assignment) => (
-                    <li key={`${student.id}-${assignment.id}`}>
-                      <div>
-                        <span className="title">{assignment.title}</span>
-                        <div className="detail">
-                          {assignment.subject}
-                          {assignment.category
-                            ? ` · ${assignment.category}`
-                            : ""}
-                          {" — "}
-                          {dueLabel(assignment)}
-                        </div>
-                      </div>
-                      <span
-                        className={
-                          assignment.status === "missing"
-                            ? "badge badge-missing"
-                            : assignment.status === "done"
-                              ? "badge badge-done"
-                              : "badge badge-todo"
-                        }
-                      >
-                        {assignment.status === "missing"
-                          ? "Missing"
-                          : assignment.status === "done"
-                            ? "Done"
-                            : assignment.status === "late"
-                              ? "Late"
-                              : "To do"}
+          {scores.length > 0 ? (
+            <section className="card" aria-label="Recent scores">
+              <h2>Recent scores</h2>
+              <ul className="rows">
+                {scores.map((score) => (
+                  <li key={score.id}>
+                    <div>
+                      <span className="row-title">{score.title}</span>
+                      <span className="row-detail">
+                        {score.subject} · {shortDate(score.date)}
                       </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          );
-        })}
-      </Section>
+                    </div>
+                    <span className={`percent tone-${score.missing ? "bad" : gradeTone(score.percent)}`}>
+                      {score.missing ? "Missing" : `${score.points}/${score.maxPoints}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
-      <Section
-        title="Attendance"
-        description="Absences and infractions this term."
-      >
-        {snapshot.students.map((student) => (
-          <div className="student-block" key={student.id}>
-            <h3>{student.firstName}</h3>
-            <div className="kv">
-              <span className="label">Absences</span>
-              <span className="value">{student.absences}</span>
-            </div>
-            <div className="kv">
-              <span className="label">Infractions</span>
-              <span className="value">{student.infractions}</span>
-            </div>
-            {student.activities ? (
-              <p className="student-meta">{student.activities}</p>
-            ) : null}
+          {notes.length > 0 ? (
+            <section className="card" aria-label="Notes">
+              <h2>Notes</h2>
+              <ul className="rows">
+                {notes.map((note) => (
+                  <li key={note.id}>
+                    <div>
+                      <span className="row-title">{note.title}</span>
+                      <span className="row-detail">
+                        {note.author} · {shortDate(note.noteDate)}
+                      </span>
+                      <p className="note-body">{note.body}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Billing({ snapshot, today }: { snapshot: DashboardSnapshot; today: string }) {
+  const billing = billingSummary(snapshot);
+  const upcoming = snapshot.billingParent.upcoming.filter((payment) => payment.date >= today);
+  const next = upcoming[0];
+  return (
+    <section className="card billing" aria-label="Billing">
+      <h2>Billing</h2>
+      <div className="figures">
+        <div>
+          <span className="figure-label">Due now</span>
+          <span className="figure">{formatMoney(billing.currentBillCents)}</span>
+          {billing.dueDate ? <span className="figure-detail">by {shortDate(billing.dueDate)}</span> : null}
+        </div>
+        {next ? (
+          <div>
+            <span className="figure-label">Next payment</span>
+            <span className="figure">{formatMoney(next.amountCents)}</span>
+            <span className="figure-detail">{relativeDay(next.date, today)}</span>
           </div>
-        ))}
-      </Section>
-
-      <Section
-        title="Cafeteria"
-        description="Lunch purchases (Odin) for each child."
-      >
-        {snapshot.students.map((student) => {
-          const total = student.cafeteria.reduce(
-            (sum, charge) => sum + charge.amountCents,
-            0,
-          );
-          return (
-            <div className="student-block" key={student.id}>
-              <h3>{student.firstName}</h3>
-              {student.cafeteria.length === 0 ? (
-                <p>No cafeteria charges in this window.</p>
-              ) : (
-                <>
-                  <ul className="charge-list">
-                    {student.cafeteria.map((charge) => (
-                      <li key={`${student.id}-${charge.id}`}>
-                        <div>
-                          <span className="title">{charge.item}</span>
-                          <div className="detail">
-                            {formatDate(charge.chargeDate)}
-                          </div>
-                        </div>
-                        <span>{formatMoney(charge.amountCents)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="kv">
-                    <span className="label">Charges shown</span>
-                    <span className="value">{formatMoney(total)}</span>
-                  </div>
-                </>
-              )}
-            </div>
-          );
-        })}
-      </Section>
-
-      {snapshot.notes.length > 0 ? (
-        <Section
-          title="Teacher Notes"
-          description="Notes teachers sent home through the portal."
-        >
-          <ul className="note-list">
-            {snapshot.notes.map((note) => (
-              <li key={`${note.studentId}-${note.id}`}>
-                <div>
-                  <span className="title">{note.title}</span>
-                  <div className="detail">
-                    {note.studentFirstName} · {note.author} ·{" "}
-                    {formatDate(note.noteDate)}
-                  </div>
-                  <p>{note.body}</p>
-                </div>
+        ) : null}
+        <div>
+          <span className="figure-label">Left this year</span>
+          <span className="figure">{formatMoney(billing.totalRemainingCents)}</span>
+          {billing.lastPaid ? (
+            <span className="figure-detail">
+              Paid {formatMoney(billing.lastPaid.amountCents)} on {shortDate(billing.lastPaid.date)}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      {upcoming.length > 0 ? (
+        <details>
+          <summary>Payment schedule</summary>
+          <ul className="rows">
+            {upcoming.map((payment) => (
+              <li key={payment.date}>
+                <span>{shortDate(payment.date)}</span>
+                <span className="amount">{formatMoney(payment.amountCents)}</span>
               </li>
             ))}
           </ul>
-        </Section>
+        </details>
+      ) : null}
+      <details>
+        <summary>By child</summary>
+        <ul className="rows">
+          {billing.students.map((row) => (
+            <li key={row.studentId}>
+              <div>
+                <span className="row-title">{row.firstName}</span>
+                <span className="row-detail">
+                  Tuition {formatMoney(row.planCents)} · Extras {formatMoney(row.incidentalCents)}
+                </span>
+              </div>
+              <span className="amount">{formatMoney(row.totalDueCents)}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+export default function Dashboard({ snapshot }: { snapshot: DashboardSnapshot }) {
+  const today = todayIso();
+  const attention = attentionItems(snapshot, today);
+  const panels = snapshot.students.map((student) => (
+    <KidPanel key={student.id} student={student} snapshot={snapshot} today={today} />
+  ));
+
+  return (
+    <>
+      {snapshot.warnings.length > 0 ? (
+        <p className="notice" role="status">
+          Some data didn&apos;t load on the last refresh: {snapshot.warnings.join(" ")}
+        </p>
       ) : null}
 
-      <Section
-        title="Billing"
-        description="What you owe now, what is left for the year, and what you last paid."
-      >
-        <div className="kv total-row">
-          <span className="label">Current bill</span>
-          <span className="value">{formatMoney(billing.currentBillCents)}</span>
-        </div>
-        <div className="kv">
-          <span className="label">Due date</span>
-          <span className="value">
-            {billing.dueDate ? formatDate(billing.dueDate) : "—"}
-          </span>
-        </div>
-        <div className="kv total-row">
-          <span className="label">Total remaining</span>
-          <span className="value">
-            {formatMoney(billing.totalRemainingCents)}
-          </span>
-        </div>
-        <div className="kv">
-          <span className="label">Last paid</span>
-          <span className="value">
-            {billing.lastPaid
-              ? `${formatMoney(billing.lastPaid.amountCents)} on ${formatDate(billing.lastPaid.date)}`
-              : "No payments on record"}
-          </span>
-        </div>
-        {snapshot.billingParent.upcoming.length > 0 ? (
+      <section className={`card attention${attention.length === 0 ? " attention-clear" : ""}`} aria-label="Needs attention">
+        {attention.length === 0 ? (
+          <h2>All caught up</h2>
+        ) : (
           <>
-            <h3 style={{ marginTop: 16 }}>Upcoming payments</h3>
-            <ul className="upcoming-list">
-              {snapshot.billingParent.upcoming.map((payment) => (
-                <li key={`${payment.date}-${payment.amountCents}`}>
-                  <span>{formatDate(payment.date)}</span>
-                  <span>{formatMoney(payment.amountCents)}</span>
+            <h2>Needs attention</h2>
+            <ul className="rows">
+              {attention.map((item) => (
+                <li key={item.key} className={`tone-row-${item.tone}`}>
+                  <div>
+                    <span className="row-title">
+                      {item.who ? <span className="who">{item.who}</span> : null}
+                      {item.text}
+                    </span>
+                    <span className="row-detail">{item.detail}</span>
+                  </div>
                 </li>
               ))}
             </ul>
           </>
-        ) : null}
-        <h3 style={{ marginTop: 16 }}>Per student</h3>
-        {billing.students.map((row) => (
-          <div key={row.studentId}>
-            <div className="kv">
-              <span className="label">{row.firstName} — plan</span>
-              <span className="value">{formatMoney(row.planCents)}</span>
-            </div>
-            <div className="kv">
-              <span className="label">{row.firstName} — incidentals</span>
-              <span className="value">{formatMoney(row.incidentalCents)}</span>
-            </div>
-            <div className="kv">
-              <span className="label">{row.firstName} — total due</span>
-              <span className="value">{formatMoney(row.totalDueCents)}</span>
-            </div>
-          </div>
-        ))}
-      </Section>
+        )}
+      </section>
 
-      <p className="footer">
-        Data last pulled from the school portal{" "}
-        {formatDateTime(snapshot.pulledAtIso)}.
-      </p>
+      {snapshot.students.length > 1 ? (
+        <KidTabs
+          tabs={snapshot.students.map((student) => ({
+            id: student.id,
+            label: student.firstName,
+            alert: student.assignments.filter((work) => work.status === "missing" || work.status === "late").length,
+          }))}
+        >
+          {panels}
+        </KidTabs>
+      ) : (
+        panels
+      )}
+
+      <Billing snapshot={snapshot} today={today} />
     </>
   );
 }

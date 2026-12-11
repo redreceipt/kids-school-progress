@@ -8,6 +8,7 @@ import type {
   CafeteriaCharge,
   Grade,
   ParentBilling,
+  Score,
   StudentBilling,
 } from "../types";
 
@@ -20,6 +21,7 @@ export interface PortalChild {
 }
 
 export interface PortalClass {
+  sectionid: number;
   sectionidentifier: string;
   groupownername: string;
   /** A number, or a numeric string outside the browser. */
@@ -88,6 +90,43 @@ export function mapGrades(classes: PortalClass[]): Grade[] {
       },
     ];
   });
+}
+
+export interface PortalScore {
+  AssignmentIndexId: number;
+  AssignmentShortDescription: string;
+  DateDue: string;
+  Points: number | null;
+  MaxPoints: number | null;
+  Missing: boolean;
+  Exempt: boolean;
+}
+
+/** Graded rows from AssignmentPerformanceStudent for one class. */
+export function mapScores(rows: PortalScore[], subject: string): Score[] {
+  return rows.flatMap((row) => {
+    const due = parsePortalDateTime(row.DateDue);
+    const graded = typeof row.Points === "number" && Boolean(row.MaxPoints);
+    if (!due || row.Exempt || (!graded && !row.Missing)) return [];
+    return [
+      {
+        id: row.AssignmentIndexId,
+        title: stripHtml(row.AssignmentShortDescription),
+        subject,
+        date: due.date,
+        points: graded ? row.Points : null,
+        maxPoints: row.MaxPoints || null,
+        percent: graded ? Math.round(((row.Points as number) / (row.MaxPoints as number)) * 1000) / 10 : null,
+        missing: Boolean(row.Missing),
+      },
+    ];
+  });
+}
+
+/** Scores due in the last `days` days, newest first. */
+export function recentScores(scores: Score[], now: Date, days = 14): Score[] {
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+  return scores.filter((score) => score.date >= since).sort((a, b) => b.date.localeCompare(a.date));
 }
 
 const ASSIGNMENT_BUCKETS = [

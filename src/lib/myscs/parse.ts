@@ -21,6 +21,17 @@ const assignmentSchema = z.object({
   category: z.string().nullable(),
 });
 
+const scoreSchema = z.object({
+  id: z.union([z.number(), z.string()]),
+  title: z.string(),
+  subject: z.string(),
+  date: z.string(),
+  points: z.number().nullable(),
+  maxPoints: z.number().nullable(),
+  percent: z.number().nullable(),
+  missing: z.boolean(),
+});
+
 const studentBillingSchema = z.object({
   dueDate: z.string().nullable(),
   planCents: z.number().int().nonnegative(),
@@ -43,6 +54,7 @@ const studentSchema = z.object({
   classYear: z.string(),
   grades: z.array(gradeSchema),
   assignments: z.array(assignmentSchema),
+  recentScores: z.array(scoreSchema),
   billing: studentBillingSchema,
   cafeteria: z.array(cafeteriaChargeSchema),
   absences: z.number().int().nonnegative(),
