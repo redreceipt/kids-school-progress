@@ -207,6 +207,7 @@ ul {
 
 .note-body {
   margin-top: 4px;
+  white-space: pre-line;
   font-size: 0.92rem;
 }
 

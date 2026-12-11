@@ -4,6 +4,7 @@ import {
   mapAssignments,
   mapCafeteria,
   mapGrades,
+  mapNotes,
   mapParentBilling,
   mapScores,
   mapStudentBilling,
@@ -140,6 +141,22 @@ describe("portal mapping", () => {
       new Date("2026-12-10T12:00:00Z"),
     );
     expect(result.map((s) => s.id)).toEqual([3, 2]);
+  });
+
+  it("maps official notes with readable text, newest first", () => {
+    const row = {
+      CommentId: "a1",
+      StudentUserId: 101,
+      CommentType: "[No App Req] General Teacher Communication",
+      SubjectLine: "",
+      Comment: "<p>Great week!</p><p>Please sign the&nbsp;form.<br>Thanks</p>",
+      AuthorName: "Ann Example",
+      CreatedDate: "11/19/2026 9:15 AM",
+    };
+    expect(mapNotes([row, { ...row, CommentId: "a2", SubjectLine: "Field trip", CreatedDate: "12/1/2026 8:00 AM" }], [child])).toEqual([
+      { id: "a2", studentId: "101", studentFirstName: "Sam", title: "Field trip", body: "Great week!\nPlease sign the form.\nThanks", author: "Ann Example", noteDate: "2026-12-01" },
+      { id: "a1", studentId: "101", studentFirstName: "Sam", title: "General Teacher Communication", body: "Great week!\nPlease sign the form.\nThanks", author: "Ann Example", noteDate: "2026-11-19" },
+    ]);
   });
 
   it("counts absence categories only", () => {
