@@ -5,7 +5,7 @@
  * file came from a real portal, a real student, or a real bill. Dates are
  * relative to today so "due today" and "overdue" always read correctly.
  */
-import type { Assignment, CafeteriaCharge, DashboardSnapshot, SchoolEvent, Score } from "./types";
+import type { Assignment, CafeteriaCharge, DashboardSnapshot, Score } from "./types";
 
 /** ISO date `offset` days from today (local time). */
 function day(offset: number): string {
@@ -37,28 +37,6 @@ function score(id: number, title: string, subject: string, daysAgo: number, poin
     percent: Math.round((points / max) * 1000) / 10,
     missing: false,
   };
-}
-
-/** ISO date of the `n`th school day (Mon–Fri) after today. */
-function schoolDay(n: number): string {
-  const date = new Date();
-  for (let count = 0; count < n; ) {
-    date.setDate(date.getDate() + 1);
-    if (date.getDay() % 6 !== 0) count += 1;
-  }
-  return date.toLocaleDateString("en-CA");
-}
-
-function event(
-  id: number,
-  title: string,
-  inSchoolDays: number,
-  time: string | null,
-  location: string | null,
-  kids: string[] = [],
-  game: string | null = null,
-): SchoolEvent {
-  return { id: String(id), title, date: schoolDay(inSchoolDays), time, location, kids, game, cancelled: false };
 }
 
 function lunches(startId: number, amounts: number[]): CafeteriaCharge[] {
@@ -169,13 +147,6 @@ export function sampleSnapshot(): DashboardSnapshot {
         author: "Ms. Ortiz",
         noteDate: day(-2),
       },
-    ],
-    events: [
-      event(1, "Late start, classes begin at 10:00", 1, null, null),
-      event(2, "Chapel", 2, "8:05 AM", "Fine Arts Center"),
-      event(3, "Grade 3 Christmas program", 3, "9:00 AM", "Fine Arts Center", ["Leo"]),
-      event(4, "Basketball game", 4, "4:00 PM", null, ["Ava"], "vs Riverside"),
-      event(5, "Book fair", 5, null, "Library"),
     ],
     pulledAtIso: new Date().toISOString(),
     demo: true,

@@ -286,24 +286,6 @@ ul {
   content: "✓ ";
 }
 
-/* This week */
-.event-tags {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.event-tags .who {
-  margin-right: 0;
-  background: var(--info-bg);
-}
-
-.cancelled .row-title {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-
 /* Kid tabs */
 .tabs {
   display: flex;
