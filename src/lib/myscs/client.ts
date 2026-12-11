@@ -16,7 +16,9 @@ import {
   mapAssignments,
   mapCafeteria,
   mapGrades,
+  mapEvents,
   mapNotes,
+  eventFilters,
   mapParentBilling,
   mapScores,
   mapStudentBilling,
@@ -24,7 +26,9 @@ import {
   subjectName,
   uniqueChildren,
   type PortalChild,
+  type PortalCalendar,
   type PortalClass,
+  type PortalEvent,
   type PortalNote,
   type PortalScore,
   type TmsAccounts,
@@ -248,6 +252,11 @@ export class MyScsClient {
         warnings.push("Teacher notes could not be loaded.");
         return [];
       });
+    const events = await this.fetchEvents(jar, children, now).catch((error: unknown) => {
+      this.log(`[myscs] calendar failed: ${error instanceof Error ? error.message : error}`);
+      warnings.push("The school calendar could not be loaded.");
+      return [];
+    });
     const students = await Promise.all(
       children.map((child) => this.fetchStudent(child, jar, warnings)),
     );
@@ -264,6 +273,7 @@ export class MyScsClient {
         : { totalDueCents: 0, dueDate: null, accountBalanceCents: null, upcoming: [], payments: [] },
       cafeteriaWeeks: [],
       notes,
+      events,
       pulledAtIso: now.toISOString(),
       demo: false,
       warnings,
@@ -373,6 +383,38 @@ export class MyScsClient {
       infractions,
       activities: "",
     };
+  }
+
+  /** The next 7 days of the family's school calendars. */
+  private async fetchEvents(jar: CookieJar, children: PortalChild[], now: Date) {
+    const end = new Date(now.getTime() + 7 * 86_400_000);
+    const us = (date: Date) =>
+      date.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
+    const iso = (date: Date) => date.toLocaleDateString("en-CA");
+    const calendars = await this.getJson<PortalCalendar[]>(
+      `/api/mycalendar/list/?startDate=${encodeURIComponent(us(now))}&endDate=${encodeURIComponent(us(end))}&settingsTypeId=1&calendarSetId=1&recentFilterSave=false`,
+      jar,
+    );
+    const { filterString, kidIdsByGroup } = eventFilters(calendars);
+    if (!filterString) return [];
+    // The portal rejects this POST (403) without its CSRF token.
+    const token = await this.getJson<string>("/api/security/csrftoken", jar);
+    const { response, body } = await this.request(`${this.endpoints.portalBase}/api/mycalendar/events`, jar, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", RequestVerificationToken: token },
+      body: JSON.stringify({
+        bulkURL: "mycalendar/events",
+        startDate: us(now),
+        endDate: us(end),
+        filterString,
+        showPractice: false,
+        recentSave: false,
+      }),
+    });
+    if (!response.ok) {
+      throw new MyScsError("endpoint-not-found", `Calendar events answered ${response.status}.`);
+    }
+    return mapEvents(JSON.parse(body) as PortalEvent[], kidIdsByGroup, children, iso(now), iso(end));
   }
 
   /** Tuition billing lives in Blackbaud TMS, reached with a portal-issued token. */
