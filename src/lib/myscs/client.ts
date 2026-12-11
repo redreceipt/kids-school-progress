@@ -17,10 +17,14 @@ import {
   mapCafeteria,
   mapGrades,
   mapParentBilling,
+  mapScores,
   mapStudentBilling,
+  recentScores,
+  subjectName,
   uniqueChildren,
   type PortalChild,
   type PortalClass,
+  type PortalScore,
   type TmsAccounts,
   type TmsActivity,
   type TmsUpcoming,
@@ -283,7 +287,7 @@ export class MyScsClient {
     const current = levels.find((level) => level.CurrentInd) ?? levels[0];
     const year = encodeURIComponent(current?.SchoolYearLabel ?? "");
 
-    const grades = await attempt("Grades", async () => {
+    const classes = await attempt("Grades", async () => {
       const terms = await this.getJson<
         { OfferingType: number; DurationId: number; CurrentInd: number }[]
       >(`/api/DataDirect/StudentGroupTermList/?studentUserId=${id}&schoolYearLabel=${year}&personaId=1`, jar);
@@ -295,7 +299,29 @@ export class MyScsClient {
         `/api/datadirect/ParentStudentUserClassesGet?userId=${id}&schoolYearLabel=${year}&memberLevel=3&persona=1&durationList=${durations}&markingPeriodId=`,
         jar,
       );
-      return mapGrades(classes);
+      return classes;
+    }, [] as PortalClass[]);
+    const grades = mapGrades(classes);
+    const graded = classes.filter((section) => mapGrades([section]).length > 0);
+    const scores = await attempt("Recent scores", async () => {
+      if (graded.length === 0) return [];
+      const periods = await this.getJson<{ MarkingPeriodId: number; CurrentPeriod: number }[]>(
+        `/api/datadirect/GradeBookMarkingPeriodList?sectionId=${graded[0].sectionid}`,
+        jar,
+      );
+      const period = (periods.find((p) => p.CurrentPeriod) ?? periods[0])?.MarkingPeriodId;
+      const perClass = await Promise.all(
+        graded.map(async (section) =>
+          mapScores(
+            await this.getJson<PortalScore[]>(
+              `/api/gradebook/AssignmentPerformanceStudent?sectionId=${section.sectionid}&markingPeriodId=${period}&studentId=${id}`,
+              jar,
+            ),
+            subjectName(section.sectionidentifier),
+          ),
+        ),
+      );
+      return recentScores(perClass.flat(), new Date());
     }, []);
     const assignments = await attempt("Assignments", async () =>
       mapAssignments(
@@ -327,6 +353,7 @@ export class MyScsClient {
       classYear: child.GradYear ? `'${child.GradYear.slice(-2)}` : "",
       grades,
       assignments,
+      recentScores: scores,
       billing: { dueDate: null, planCents: 0, incidentalCents: 0, totalDueCents: 0 },
       cafeteria: [],
       absences,

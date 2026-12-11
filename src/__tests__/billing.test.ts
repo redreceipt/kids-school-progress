@@ -97,13 +97,14 @@ describe("lastPaid", () => {
 
 describe("billingSummary", () => {
   it("derives all three headline figures from the sample snapshot", () => {
-    const summary = billingSummary(sampleSnapshot());
+    const snapshot = sampleSnapshot();
+    const summary = billingSummary(snapshot);
     expect(summary.currentBillCents).toBe(45500);
     expect(summary.totalRemainingCents).toBe(300000);
     expect(summary.lastPaid?.amountCents).toBe(45500);
-    expect(summary.lastPaid?.date).toBe("2026-12-01");
+    expect(summary.lastPaid?.date).toBe(snapshot.billingParent.payments[1].date);
     expect(summary.students).toHaveLength(2);
-    expect(summary.students[0].firstName).toBe("Sample");
+    expect(summary.students[0].firstName).toBe("Ava");
     expect(summary.students[0].totalDueCents).toBe(25000);
   });
 });

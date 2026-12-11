@@ -5,7 +5,9 @@ import {
   mapCafeteria,
   mapGrades,
   mapParentBilling,
+  mapScores,
   mapStudentBilling,
+  recentScores,
   parsePortalDateTime,
   stripHtml,
   subjectName,
@@ -64,9 +66,9 @@ describe("portal mapping", () => {
   it("maps graded classes only, with the teacher's last name", () => {
     expect(
       mapGrades([
-        { sectionidentifier: "ES Bible 5 - Example", groupownername: "Ann Example", cumgrade: 94.5 },
-        { sectionidentifier: "ES Math 5 - Example", groupownername: "Cy Demo", cumgrade: "88.25" },
-        { sectionidentifier: "RA Art 5 - Example", groupownername: "Bo Sample", cumgrade: null },
+        { sectionid: 1, sectionidentifier: "ES Bible 5 - Example", groupownername: "Ann Example", cumgrade: 94.5 },
+        { sectionid: 2, sectionidentifier: "ES Math 5 - Example", groupownername: "Cy Demo", cumgrade: "88.25" },
+        { sectionid: 3, sectionidentifier: "RA Art 5 - Example", groupownername: "Bo Sample", cumgrade: null },
       ]),
     ).toEqual([
       { subject: "Bible", percent: 94.5, teacher: "Example" },
@@ -107,6 +109,37 @@ describe("portal mapping", () => {
 
   it("decodes entities in titles", () => {
     expect(stripHtml("Unit 4&#160;Test &amp;&amp;#160;<b>Thursday</b> &#x27;12/10&#39;")).toBe("Unit 4 Test & Thursday '12/10'");
+  });
+
+  it("maps graded and missing scores, skipping exempt and ungraded work", () => {
+    const row = { AssignmentIndexId: 1, AssignmentShortDescription: "Unit&#160;test", DateDue: "12/4/2026 11:59 PM", Points: 14, MaxPoints: 16, Missing: false, Exempt: false };
+    expect(
+      mapScores(
+        [
+          row,
+          { ...row, AssignmentIndexId: 2, Points: 0, Missing: true },
+          { ...row, AssignmentIndexId: 3, Exempt: true },
+          { ...row, AssignmentIndexId: 4, Points: null },
+        ],
+        "Math",
+      ),
+    ).toEqual([
+      { id: 1, title: "Unit test", subject: "Math", date: "2026-12-04", points: 14, maxPoints: 16, percent: 87.5, missing: false },
+      { id: 2, title: "Unit test", subject: "Math", date: "2026-12-04", points: 0, maxPoints: 16, percent: 0, missing: true },
+    ]);
+  });
+
+  it("keeps the last two weeks of scores, newest first", () => {
+    const base = { title: "x", subject: "Math", points: 1, maxPoints: 1, percent: 100, missing: false };
+    const result = recentScores(
+      [
+        { ...base, id: 1, date: "2026-11-01" },
+        { ...base, id: 2, date: "2026-12-01" },
+        { ...base, id: 3, date: "2026-12-09" },
+      ],
+      new Date("2026-12-10T12:00:00Z"),
+    );
+    expect(result.map((s) => s.id)).toEqual([3, 2]);
   });
 
   it("counts absence categories only", () => {

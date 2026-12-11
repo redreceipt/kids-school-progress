@@ -34,6 +34,20 @@ export interface Assignment {
   category: string | null;
 }
 
+/** A graded assignment from the gradebook. */
+export interface Score {
+  id: number | string;
+  title: string;
+  subject: string;
+  /** ISO date the work was due */
+  date: string;
+  points: number | null;
+  maxPoints: number | null;
+  /** 0-100, null when ungraded */
+  percent: number | null;
+  missing: boolean;
+}
+
 export interface StudentBilling {
   /** ISO date the current bill is due */
   dueDate: string | null;
@@ -64,6 +78,8 @@ export interface Student {
   classYear: string;
   grades: Grade[];
   assignments: Assignment[];
+  /** Graded work from the last two weeks, newest first. */
+  recentScores: Score[];
   billing: StudentBilling;
   cafeteria: CafeteriaCharge[];
   /** Count of absences this term */

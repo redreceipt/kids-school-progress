@@ -48,9 +48,7 @@ export default function RefreshButton({
       if (idlePolls >= 2) break;
     }
     setBusy(false);
-    setMessage(
-      "Could not pull new data from the school portal. Try Refresh, or sign out and sign in again.",
-    );
+    setMessage("Couldn't update. Try again, or sign out and back in.");
   }
 
   useEffect(() => {
@@ -69,22 +67,29 @@ export default function RefreshButton({
     );
     if (!response?.ok) {
       const data = (await response?.json().catch(() => null)) as { message?: string } | null;
-      setMessage(data?.message ?? "Refresh failed to start. Your last good data is still shown.");
+      setMessage(data?.message ?? "Couldn't start an update. Try again.");
       return;
     }
     await follow();
   }
 
   return (
-    <span>
-      <button type="button" className="button" onClick={refresh} disabled={busy}>
-        {busy ? "Refreshing…" : "Refresh"}
-      </button>
+    <>
       {message ? (
-        <span className="meta" role="status" style={{ marginLeft: 8 }}>
+        <span className="updated tone-bad" role="status">
           {message}
         </span>
       ) : null}
-    </span>
+      <button type="button" className="button-quiet" onClick={refresh} disabled={busy}>
+        {busy ? (
+          <span className="spinner-label">
+            <span className="spinner" aria-hidden="true" />
+            Updating…
+          </span>
+        ) : (
+          "Refresh"
+        )}
+      </button>
+    </>
   );
 }

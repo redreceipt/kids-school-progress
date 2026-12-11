@@ -2,138 +2,150 @@
  * Clearly-fake sample data for the demo and for development.
  *
  * Every name, grade, amount, and date here is invented. Nothing in this
- * file came from a real portal, a real student, or a real bill. The demo
- * dashboard labels itself as sample data on every screen.
+ * file came from a real portal, a real student, or a real bill. Dates are
+ * relative to today so "due today" and "overdue" always read correctly.
  */
-import type { DashboardSnapshot } from "./types";
+import type { Assignment, CafeteriaCharge, DashboardSnapshot, Score } from "./types";
 
-/** One clearly-fake student, for the demo dashboard. */
+/** ISO date `offset` days from today (local time). */
+function day(offset: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return date.toLocaleDateString("en-CA");
+}
+
+function work(
+  id: number,
+  title: string,
+  subject: string,
+  dueIn: number,
+  points: number | null,
+  status: Assignment["status"] = "todo",
+  category: string | null = null,
+): Assignment {
+  return { id, title, subject, dueDate: day(dueIn), dueTime: "11:59 PM", points, status, category };
+}
+
+function score(id: number, title: string, subject: string, daysAgo: number, points: number, max: number): Score {
+  return {
+    id,
+    title,
+    subject,
+    date: day(-daysAgo),
+    points,
+    maxPoints: max,
+    percent: Math.round((points / max) * 1000) / 10,
+    missing: false,
+  };
+}
+
+function lunches(startId: number, amounts: number[]): CafeteriaCharge[] {
+  return amounts.map((amountCents, index) => ({
+    id: startId + index,
+    item: "Lunch",
+    amountCents,
+    chargeDate: day(-(1 + index * 2)),
+  }));
+}
+
+/** Two clearly-fake students, for the demo dashboard. */
 export function sampleSnapshot(): DashboardSnapshot {
   return {
     students: [
       {
         id: "sample-student-1",
-        firstName: "Sample",
-        name: "Sample Student",
+        firstName: "Ava",
+        name: "Ava Sample",
         gradeLabel: "Grade 5",
         classYear: "'34",
         grades: [
-          { subject: "Bible", percent: 95.25, teacher: "Example" },
-          { subject: "ELA Reading", percent: 91.4, teacher: "Example" },
-          { subject: "ELA Writing", percent: 88.75, teacher: "Sample" },
-          { subject: "Math", percent: 93.1, teacher: "Sample" },
-          { subject: "Thematic Studies", percent: 96.0, teacher: "Sample" },
+          { subject: "Bible", percent: 95.2, teacher: "Rivera" },
+          { subject: "ELA Reading", percent: 91.4, teacher: "Rivera" },
+          { subject: "ELA Writing", percent: 86.8, teacher: "Chen" },
+          { subject: "Math", percent: 78.5, teacher: "Brooks" },
+          { subject: "Science", percent: 96.0, teacher: "Brooks" },
         ],
         assignments: [
-          {
-            id: 1,
-            title: "Sample spelling homework",
-            subject: "ELA Writing",
-            dueDate: "2026-12-09",
-            dueTime: "11:59 PM",
-            points: 10,
-            status: "missing",
-            category: null,
-          },
-          {
-            id: 2,
-            title: "Sample math review",
-            subject: "Math",
-            dueDate: "2026-12-10",
-            dueTime: "11:59 PM",
-            points: 15,
-            status: "todo",
-            category: null,
-          },
-          {
-            id: 3,
-            title: "Sample unit test",
-            subject: "Thematic Studies",
-            dueDate: "2026-12-16",
-            dueTime: "2:00 PM",
-            points: 25,
-            status: "todo",
-            category: "Assessments",
-          },
+          work(1, "Spelling practice, lesson 8", "ELA Writing", -2, 10, "missing", "Homework"),
+          work(2, "Math review 4.3", "Math", 0, 15, "todo", "Homework"),
+          work(3, "Reading log", "ELA Reading", 0, null, "todo", "Homework"),
+          work(4, "Vocabulary week 3", "ELA Writing", 0, 14, "done", "Classwork"),
+          work(5, "Plants quiz", "Science", 1, 20, "todo", "Assessments"),
+          work(6, "Unit 4 math test", "Math", 4, 90, "todo", "Assessments"),
+          work(7, "Christmas book presentation", "ELA Reading", 6, 100, "todo", "Presentation"),
+        ],
+        recentScores: [
+          score(11, "Bible memory verse", "Bible", 1, 10, 10),
+          score(12, "Unit 3 math test", "Math", 3, 34, 45),
+          score(13, "Plants lab", "Science", 5, 19, 20),
+          score(14, "Narrative draft", "ELA Writing", 6, 41, 50),
         ],
         billing: {
-          dueDate: "2027-01-01",
+          dueDate: day(5),
           planCents: 20000,
           incidentalCents: 5000,
           totalDueCents: 25000,
         },
-        cafeteria: [
-          { id: 1, item: "Sample Lunch Entree", amountCents: 450, chargeDate: "2026-12-04" },
-          { id: 2, item: "Sample Fruit Cup", amountCents: 300, chargeDate: "2026-12-04" },
-        ],
+        cafeteria: lunches(100, [450, 300, 475, 450, 350, 450, 475, 300]),
         absences: 1,
         infractions: 0,
-        activities: "Sample Club (Sample Teacher)",
+        activities: "",
       },
       {
         id: "sample-student-2",
-        firstName: "Demo",
-        name: "Demo Child",
+        firstName: "Leo",
+        name: "Leo Sample",
         gradeLabel: "Grade 3",
         classYear: "'36",
         grades: [
-          { subject: "Bible", percent: 92.5, teacher: "Example" },
-          { subject: "ELA Reading", percent: 94.0, teacher: "Example" },
-          { subject: "Math", percent: 89.25, teacher: "Sample" },
+          { subject: "Bible", percent: 92.5, teacher: "Ortiz" },
+          { subject: "ELA Reading", percent: 94.0, teacher: "Ortiz" },
+          { subject: "Math", percent: 89.3, teacher: "Patel" },
         ],
         assignments: [
-          {
-            id: 4,
-            title: "Sample reading log",
-            subject: "ELA Reading",
-            dueDate: "2026-12-11",
-            dueTime: "11:59 PM",
-            points: 13,
-            status: "todo",
-            category: null,
-          },
+          work(21, "Reading log", "ELA Reading", 1, 13, "todo", "Homework"),
+          work(22, "Spelling words", "ELA Reading", 3, 20, "todo", "Homework"),
+        ],
+        recentScores: [
+          score(31, "Spelling test", "ELA Reading", 1, 18, 20),
+          score(32, "Math facts quiz", "Math", 4, 9, 10),
         ],
         billing: {
-          dueDate: "2027-01-01",
+          dueDate: day(5),
           planCents: 18000,
           incidentalCents: 2500,
           totalDueCents: 20500,
         },
-        cafeteria: [
-          { id: 3, item: "Sample Chicken Nuggets", amountCents: 450, chargeDate: "2026-12-04" },
-        ],
+        cafeteria: lunches(200, [450, 450, 300, 475, 450, 350]),
         absences: 0,
         infractions: 0,
-        activities: "Sample Singers (Sample Teacher)",
+        activities: "",
       },
     ],
     billingParent: {
       totalDueCents: 45500,
-      dueDate: "2027-01-01",
+      dueDate: day(5),
       accountBalanceCents: 300000,
       upcoming: [
-        { amountCents: 45500, date: "2027-01-01" },
-        { amountCents: 45500, date: "2027-02-01" },
-        { amountCents: 45500, date: "2027-03-01" },
+        { amountCents: 45500, date: day(5) },
+        { amountCents: 45500, date: day(36) },
+        { amountCents: 45500, date: day(64) },
       ],
       payments: [
-        { amountCents: 45500, date: "2026-12-01", description: "Sample online payment" },
-        { amountCents: 45500, date: "2026-11-01", description: "Sample online payment" },
+        { amountCents: 45500, date: day(-40), description: "Payment" },
+        { amountCents: 45500, date: day(-9), description: "Payment" },
       ],
     },
-    cafeteriaWeeks: [
-      { weekStart: "2026-12-07", weekEnd: "2026-12-11", latestChargeDate: "2026-12-04" },
-      { weekStart: "2026-11-30", weekEnd: "2026-12-04", latestChargeDate: "2026-12-04" },
-    ],
+    cafeteriaWeeks: [],
     notes: [
       {
         id: 1,
         studentId: "sample-student-2",
-        studentFirstName: "Demo",
-        title: "Sample Teacher Communication",
-        body: "This is a sample teacher note. It shows how notes from the portal appear here.",
-        author: "Sample Teacher",
-        noteDate: "2026-11-19",
+        studentFirstName: "Leo",
+        title: "Field trip Friday",
+        body: "Please send a sack lunch and a signed permission slip.",
+        author: "Ms. Ortiz",
+        noteDate: day(-2),
       },
     ],
     pulledAtIso: new Date().toISOString(),
