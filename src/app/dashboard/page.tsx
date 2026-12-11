@@ -15,7 +15,7 @@ import {
 
 /**
  * The logged-in dashboard is NEVER indexed: no robots entry, no sitemap
- * entry, and this metadata block. Only / and /login are public.
+ * entry, and this metadata block. Only / is public.
  *
  * It is also inherently per-request (it reads the session cookie), so
  * `instant = false` exempts it from Next.js instant-navigation
@@ -31,13 +31,13 @@ export const metadata: Metadata = {
 export default async function DashboardPage() {
   // Wait for the incoming request before rendering anything: this page
   // is per-parent and must never be served as a prerendered shell. In
-  // particular, `redirect("/login")` below must reach the browser as a
+  // particular, `redirect("/")` below must reach the browser as a
   // real redirect for signed-out visitors, not an error shell.
   await connection();
   const cookieStore = await cookies();
   const sessionId = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const session = await getSession(sessionId);
-  if (!session) redirect("/login");
+  if (!session) redirect("/");
 
   const cached = await readCachedSnapshot(session.userKey);
 

@@ -157,8 +157,7 @@ function park(login: Login): BrowserLoginResult {
   return {
     status: "needs-code",
     loginId,
-    message:
-      'Blackbaud emailed you a 6-digit code. Look for "Verify your email address" from Blackbaud Authentication Services (check spam too). It expires in 10 minutes.',
+    message: "Blackbaud emailed you a 6-digit code.",
   };
 }
 

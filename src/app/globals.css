@@ -96,10 +96,6 @@ p {
   color: var(--muted);
 }
 
-.nav-link {
-  font-size: 0.95rem;
-}
-
 /* Every dashboard section shares this one style, including Billing. */
 .section {
   background: var(--surface);
@@ -302,34 +298,6 @@ p {
   border: 1px solid var(--accent);
 }
 
-.form {
-  display: grid;
-  gap: 14px;
-  max-width: 440px;
-}
-
-.form label {
-  display: grid;
-  gap: 4px;
-  font-weight: 600;
-}
-
-.form input {
-  padding: 10px 12px;
-  font-size: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--foreground);
-  width: 100%;
-}
-
-.form .hint {
-  font-weight: 400;
-  color: var(--muted);
-  font-size: 0.88rem;
-}
-
 .toolbar {
   display: flex;
   align-items: center;
@@ -347,4 +315,158 @@ p {
   margin-top: 32px;
   color: var(--muted);
   font-size: 0.88rem;
+}
+
+/* Sign-in (the landing page) */
+.auth {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 24px;
+  padding: 32px 16px;
+  background: radial-gradient(
+    900px 480px at 50% -8%,
+    color-mix(in srgb, var(--accent) 16%, transparent),
+    transparent 70%
+  );
+}
+
+.auth-brand {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+
+.auth-brand h1 {
+  font-size: 1.5rem;
+  letter-spacing: -0.015em;
+}
+
+.auth-card {
+  width: min(380px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.05),
+    0 16px 40px rgb(0 0 0 / 0.08);
+}
+
+.auth-form {
+  display: grid;
+  gap: 18px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.field input,
+.code-input {
+  width: 100%;
+  font: inherit;
+  font-weight: 400;
+  font-size: 1rem;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.field input:focus,
+.code-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.code-input {
+  text-align: center;
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.4em;
+  padding-left: calc(12px + 0.4em);
+}
+
+.code-input::placeholder {
+  color: var(--border);
+}
+
+.auth-step h2 {
+  font-size: 1.2rem;
+}
+
+.auth-step p {
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.auth-error {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.92rem;
+}
+
+.button-block {
+  width: 100%;
+  padding: 12px 18px;
+  border-radius: 10px;
+}
+
+.spinner-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.link-button {
+  justify-self: center;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.link-button:hover,
+.auth-demo:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+
+.auth-demo {
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-decoration: none;
 }

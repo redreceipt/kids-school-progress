@@ -17,7 +17,7 @@ adding a school. Do any capture in your own browser, on your own account.
 
 ## 1. Sign in with a real parent account
 
-1. Go to `/login` and sign in with a real mySCS parent email/password.
+1. Go to `/` and sign in with a real mySCS parent email/password.
 2. Expected: the dashboard loads (possibly with warnings at first) and
    a background refresh runs.
 3. If Blackbaud emails a 6-digit confirmation code, the code step should
@@ -65,7 +65,7 @@ Sign in and check:
       first, or just confirm `pulledAtIso` advances and no warnings
       appear).
 - [ ] Signing out clears the session; visiting `/dashboard` signed out
-      redirects to `/login`.
+      redirects to `/`.
 - [ ] A second parent account (different email) sees only their own
       kids, never the first parent's data.
 
@@ -82,14 +82,14 @@ Sign in and check:
    `already-refreshing` (click Refresh twice quickly).
 4. Confirm the file cache is shared across realms: sign in through
    `/api/auth/login`, then load `/dashboard` — it must show your data,
-   not redirect you back to `/login`. (Earlier the in-memory cache
+   not redirect you back to `/`. (Earlier the in-memory cache
    failed this check: the login route and the dashboard page run in
    separate module realms, so a session written by one was invisible
    to the other. The file backend exists specifically to fix that.)
 
 ## 6. Verify SEO
 
-1. `curl -s http://localhost:3000/sitemap.xml` lists `/` and `/login` only.
+1. `curl -s http://localhost:3000/sitemap.xml` lists `/` only.
 2. `curl -s http://localhost:3000/robots.txt` disallows `/dashboard`
    and `/api/`.
 3. View source on `/`: title, meta description, Open Graph, Twitter

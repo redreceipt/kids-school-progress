@@ -52,7 +52,7 @@ npm run dev
 ```
 
 Open http://localhost:3000. Sign in with your mySCS parent email and
-password, or click **View the demo** to see the dashboard with clearly
+password, or click **View demo** to see the dashboard with clearly
 fake sample data (no sign-in needed).
 
 Useful commands:
@@ -115,12 +115,12 @@ it instead (see `docs/SECURITY.md`).
 
 ### Login
 
-A parent signs in with their mySCS email and password on `/login`. The
+A parent signs in with their mySCS email and password on the landing page. The
 portal hands sign-in to Blackbaud ID, a JavaScript app behind reCAPTCHA,
 so the server (`src/lib/myscs/browser-login.ts`) signs in with a headless
 browser and keeps the portal's session cookies. When Blackbaud does not
 trust that browser, it emails the parent a 6-digit code; the parent
-enters it on `/login` and the server finishes the sign-in. Data is then
+enters it there and the server finishes the sign-in. Data is then
 read from the portal's JSON endpoints (`src/lib/myscs/client.ts`).
 
 There is no Sign in with Apple: the mySCS portal sign-in does not offer
