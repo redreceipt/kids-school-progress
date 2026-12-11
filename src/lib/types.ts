@@ -15,7 +15,7 @@ export interface Grade {
   subject: string;
   /** Current percent in the subject, e.g. 94.17 */
   percent: number | null;
-  /** Teacher last name, e.g. "McCall" */
+  /** Teacher last name, e.g. "Example" */
   teacher: string;
 }
 

@@ -1,7 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { isCredentialStorageEnabled, storeCredentials } from "@/lib/credentials";
-import { MyScsClient } from "@/lib/myscs/client";
+import { startBrowserLogin } from "@/lib/myscs/browser-login";
+import { buildEndpoints } from "@/lib/myscs/endpoints";
 import { isMyScsError, publicMessage } from "@/lib/myscs/errors";
 import {
   createSession,
@@ -10,6 +11,7 @@ import {
   sessionCookieHeader,
   userKeyFor,
 } from "@/lib/session";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { refreshSnapshot } from "@/lib/snapshot";
 
 
@@ -34,6 +36,13 @@ function schoolSubdomain(): string {
  * Only the encrypted session cookies are kept afterwards.
  */
 export async function POST(request: Request) {
+  // Each attempt drives a real browser and can email the parent a code.
+  if (!rateLimit(`login-ip:${clientIp(request)}`, 10, 15 * 60 * 1000)) {
+    return NextResponse.json(
+      { status: "failed", message: "Too many sign-in attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -51,6 +60,12 @@ export async function POST(request: Request) {
     );
   }
   const { email, password } = parsed.data;
+  if (!rateLimit(`login-email:${email.toLowerCase()}`, 5, 60 * 60 * 1000)) {
+    return NextResponse.json(
+      { status: "failed", message: "Too many sign-in attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
 
   let subdomain: string;
   try {
@@ -67,10 +82,21 @@ export async function POST(request: Request) {
     );
   }
 
-  const client = new MyScsClient({ schoolSubdomain: subdomain });
   try {
-    const result = await client.login(email, password);
+    console.info(`[auth] signing in at ${subdomain}`);
+    const result = await startBrowserLogin(
+      buildEndpoints(subdomain).parentPortal,
+      email,
+      password,
+    );
     const userKey = userKeyFor(email, subdomain);
+
+    if (result.status === "busy") {
+      return NextResponse.json(
+        { status: "failed", message: result.message },
+        { status: 503 },
+      );
+    }
 
     if (result.status === "failed") {
       return NextResponse.json(
@@ -79,23 +105,20 @@ export async function POST(request: Request) {
       );
     }
 
-    if (result.status === "needs-verification") {
+    if (result.status === "needs-code") {
       const sessionId = await createSession({
         userKey,
         schoolSubdomain: subdomain,
         demo: false,
-        sealedJar: sealJar(result.jar),
+        sealedJar: null,
         pendingVerification: {
-          channel: result.challenge.channel,
-          message: result.challenge.message,
-          formAction: result.challenge.form?.action ?? null,
-          formMethod: result.challenge.form?.method ?? "post",
-          formInputs: result.challenge.form?.inputs ?? {},
+          loginId: result.loginId,
+          message: result.message,
           expiresAt: Date.now() + 10 * 60 * 1000,
         },
       });
       const response = NextResponse.json(
-        { status: "needs-verification", message: result.challenge.message },
+        { status: "needs-verification", message: result.message },
         { status: 202 },
       );
       response.headers.set("Set-Cookie", sessionCookieHeader(sessionId));

@@ -4,7 +4,7 @@
 
 | Data | Where it lives | How it is protected |
 | --- | --- | --- |
-| Parent's mySCS password | Nowhere by default (in memory only, for the one sign-in request) | Never written to disk, cache, or logs |
+| Parent's mySCS password | Nowhere by default (in memory only, for the sign-in; up to 10 minutes while waiting for Blackbaud's emailed code) | Never written to disk, cache, or logs |
 | Portal session cookies | Server-side session record in the cache backend | AES-256-GCM under `SESSION_SECRET`; browser holds only a random session id in an `HttpOnly`, `SameSite=Lax`, `Secure` (prod) cookie |
 | Cached snapshots (grades, billing, etc.) | Cache backend, keyed `snapshot:{userKey}` | Keyed per parent by a sha256 hash of email + school; never keyed by raw email. With the default file backend the records live as JSON files under `.data/cache/` (git-ignored); the portal session cookies inside are AES-256-GCM sealed, so a stolen cache file alone does not expose a portal session without `SESSION_SECRET`. |
 | Stored credentials (opt-in only) | Cache backend, keyed `credentials:{userKey}` | AES-256-GCM under a separate `CREDENTIAL_ENCRYPTION_KEY`; off by default |
@@ -19,6 +19,10 @@
   route checks the session cookie first.
 - The dashboard is `noindex`, excluded from `robots.txt` and the
   sitemap, so no student data is ever crawled.
+- Each sign-in drives a headless browser and may email the parent a
+  code, so sign-in is limited: 10 attempts per IP per 15 minutes, 5 per
+  email per hour, and 3 sign-in browsers at once (`src/lib/rate-limit.ts`,
+  `src/lib/myscs/browser-login.ts`). The limits are per server process.
 - `.env.local`, `data/`, `snapshots/`, and credential files are
   git-ignored. The repo ships with fixture data only.
 

@@ -8,7 +8,7 @@ import { writeSnapshot } from "@/lib/snapshot";
  * GET /api/auth/demo — start a demo session with clearly-fake sample data.
  * No mySCS credentials, no portal access. Disabled when DEMO_MODE=false.
  */
-export async function GET(request: Request) {
+export async function GET() {
   if (process.env.DEMO_MODE === "false") {
     return NextResponse.json(
       { error: "Demo mode is disabled on this deployment." },
@@ -24,9 +24,12 @@ export async function GET(request: Request) {
     pendingVerification: null,
   });
   await writeSnapshot(userKey, sampleSnapshot());
-  const response = NextResponse.redirect(
-    new URL("/dashboard", request.url),
-  );
-  response.headers.set("Set-Cookie", sessionCookieHeader(sessionId));
-  return response;
+  // Relative Location: request.url is the internal host behind a proxy.
+  return new NextResponse(null, {
+    status: 303,
+    headers: {
+      Location: "/dashboard",
+      "Set-Cookie": sessionCookieHeader(sessionId),
+    },
+  });
 }

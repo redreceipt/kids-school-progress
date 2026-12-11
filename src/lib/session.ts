@@ -33,13 +33,9 @@ export interface PortalCookie {
 }
 
 export interface PendingVerification {
-  /** Where the portal asked for the code, e.g. "email" */
-  channel: string | null;
+  /** Id of the sign-in parked in browser-login.ts, waiting for the code. */
+  loginId: string;
   message: string;
-  /** The challenge form, so the code can be posted back to the portal. */
-  formAction: string | null;
-  formMethod: string;
-  formInputs: Record<string, string>;
   /** Epoch ms after which the challenge expires and login must restart. */
   expiresAt: number;
 }
@@ -183,7 +179,7 @@ export async function destroySession(
 
 /** Cookie header value for the session id cookie. */
 export function sessionCookieHeader(sessionId: string): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const secure = process.env.NODE_ENV === "production" ? "Secure" : "";
   return [
     `${SESSION_COOKIE_NAME}=${sessionId}`,
     "Path=/",
@@ -191,12 +187,14 @@ export function sessionCookieHeader(sessionId: string): string {
     "SameSite=Lax",
     `Max-Age=${SESSION_TTL_SECONDS}`,
     secure,
-  ].join("; ");
+  ]
+    .filter(Boolean)
+    .join("; ");
 }
 
 /** Cookie header value that clears the session cookie. */
 export function clearSessionCookieHeader(): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const secure = process.env.NODE_ENV === "production" ? "Secure" : "";
   return [
     `${SESSION_COOKIE_NAME}=`,
     "Path=/",
@@ -204,5 +202,7 @@ export function clearSessionCookieHeader(): string {
     "SameSite=Lax",
     "Max-Age=0",
     secure,
-  ].join("; ");
+  ]
+    .filter(Boolean)
+    .join("; ");
 }

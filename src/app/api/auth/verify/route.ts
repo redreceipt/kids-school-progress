@@ -1,7 +1,7 @@
 import { NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { MyScsClient } from "@/lib/myscs/client";
+import { finishBrowserLogin } from "@/lib/myscs/browser-login";
 import { isMyScsError, publicMessage } from "@/lib/myscs/errors";
 import {
   SESSION_COOKIE_NAME,
@@ -9,8 +9,8 @@ import {
   getSession,
   sealJar,
   updateSession,
-  unsealJar,
 } from "@/lib/session";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { refreshSnapshot } from "@/lib/snapshot";
 
 
@@ -23,6 +23,12 @@ const verifyBodySchema = z.object({
  * sent the parent after sign-in. Completes the pending login.
  */
 export async function POST(request: Request) {
+  if (!rateLimit(`verify-ip:${clientIp(request)}`, 10, 15 * 60 * 1000)) {
+    return NextResponse.json(
+      { status: "failed", message: "Too many attempts. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
   const cookieStore = await cookies();
   const sessionId = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const session = await getSession(sessionId);
@@ -67,47 +73,25 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!session.sealedJar) {
-    await destroySession(sessionId);
-    return NextResponse.json(
-      { status: "failed", message: "Sign-in expired. Please sign in again." },
-      { status: 401 },
-    );
-  }
-
-  const client = new MyScsClient({ schoolSubdomain: session.schoolSubdomain });
   try {
-    const jar = unsealJar(session.sealedJar);
-    const result = await client.submitVerificationCode(jar, parsed.data.code, {
-      channel: pending.channel,
-      message: pending.message,
-      form: {
-        action: pending.formAction ?? "",
-        method: pending.formMethod,
-        inputs: pending.formInputs,
-        looksLikeLogin: false,
-      },
-    });
+    const result = await finishBrowserLogin(pending.loginId, parsed.data.code);
     if (result.status === "failed") {
+      await destroySession(sessionId);
       return NextResponse.json(
-        { status: "failed", message: result.message },
+        { status: "failed", message: `${result.message} Please sign in again.` },
         { status: 401 },
       );
     }
-    if (result.status === "needs-verification") {
+    if (result.status === "needs-code") {
       await updateSession(sessionId as string, {
-        sealedJar: sealJar(result.jar),
         pendingVerification: {
-          channel: result.challenge.channel,
-          message: result.challenge.message,
-          formAction: result.challenge.form?.action ?? null,
-          formMethod: result.challenge.form?.method ?? "post",
-          formInputs: result.challenge.form?.inputs ?? {},
+          loginId: result.loginId,
+          message: result.message,
           expiresAt: Date.now() + 10 * 60 * 1000,
         },
       });
       return NextResponse.json(
-        { status: "needs-verification", message: result.challenge.message },
+        { status: "needs-verification", message: result.message },
         { status: 202 },
       );
     }
