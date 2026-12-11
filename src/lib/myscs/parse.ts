@@ -97,6 +97,18 @@ export const dashboardSnapshotSchema = z.object({
       noteDate: z.string(),
     }),
   ),
+  events: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      date: z.string(),
+      time: z.string().nullable(),
+      location: z.string().nullable(),
+      kids: z.array(z.string()),
+      game: z.string().nullable(),
+      cancelled: z.boolean(),
+    }),
+  ),
   pulledAtIso: z.string(),
   demo: z.boolean(),
   warnings: z.array(z.string()),

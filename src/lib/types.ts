@@ -129,6 +129,22 @@ export interface TeacherNote {
   noteDate: string;
 }
 
+/** A school calendar event in the coming week. */
+export interface SchoolEvent {
+  id: string;
+  title: string;
+  /** ISO date */
+  date: string;
+  /** e.g. "6:00 PM"; null for all-day events */
+  time: string | null;
+  location: string | null;
+  /** First names of the kids it's for; empty for school-wide events */
+  kids: string[];
+  /** e.g. "vs Riverside", for games */
+  game: string | null;
+  cancelled: boolean;
+}
+
 export interface CafeteriaWeek {
   weekStart: string;
   weekEnd: string;
@@ -145,6 +161,8 @@ export interface DashboardSnapshot {
   billingParent: ParentBilling;
   cafeteriaWeeks: CafeteriaWeek[];
   notes: TeacherNote[];
+  /** School calendar for the next 7 days, soonest first */
+  events: SchoolEvent[];
   /** ISO timestamp of the last successful portal fetch */
   pulledAtIso: string;
   /** True when this snapshot is the built-in sample data, not portal data */

@@ -3,6 +3,8 @@ import {
   countAbsences,
   mapAssignments,
   mapCafeteria,
+  eventFilters,
+  mapEvents,
   mapGrades,
   mapNotes,
   mapParentBilling,
@@ -156,6 +158,40 @@ describe("portal mapping", () => {
     expect(mapNotes([row, { ...row, CommentId: "a2", SubjectLine: "Field trip", CreatedDate: "12/1/2026 8:00 AM" }], [child])).toEqual([
       { id: "a2", studentId: "101", studentFirstName: "Sam", title: "Field trip", body: "Great week!\nPlease sign the form.\nThanks", author: "Ann Example", noteDate: "2026-12-01" },
       { id: "a1", studentId: "101", studentFirstName: "Sam", title: "General Teacher Communication", body: "Great week!\nPlease sign the form.\nThanks", author: "Ann Example", noteDate: "2026-11-19" },
+    ]);
+  });
+
+  it("requests event calendars only and maps groups to kids", () => {
+    const { filterString, kidIdsByGroup } = eventFilters([
+      { CalendarId: "9_1_-1_1", PresetTypeId: 1, Filters: [{ CalendarId: "9_1_500_1", FilterLeadPk: 500 }] },
+      { CalendarId: "101_4_-1_4", PresetTypeId: 4, ChildName: "Sam", Filters: [{ CalendarId: "101_4_7_4", FilterLeadPk: 7 }] },
+      { CalendarId: "101_6_-1_6", PresetTypeId: 6, ChildName: "Sam", Filters: [{ CalendarId: "101_6_42_6", FilterLeadPk: 42 }] },
+      { CalendarId: "9_9_-1_9", PresetTypeId: 9, Filters: [{ CalendarId: "metafilter_1", FilterLeadPk: 1 }] },
+    ]);
+    expect(filterString).toBe("9_1_500_1,101_6_42_6");
+    expect([...(kidIdsByGroup.get(42) ?? [])]).toEqual([101]);
+    expect(kidIdsByGroup.has(500)).toBe(false);
+  });
+
+  it("maps the week's events: deduped, kid-tagged, all-day without a time, soonest first", () => {
+    const base = { AllDay: false, Location: "", Opponent: "", HomeAway: "", EventType: "", Cancelled: false, GroupId: 500 };
+    const events = mapEvents(
+      [
+        { ...base, EventId: 1, Title: "Game", StartDate: "12/11/2026 6:00 PM", EventType: "Game", Opponent: "Riverside", HomeAway: "Away", GroupId: 42 },
+        { ...base, EventId: 2, Title: "Late Start Friday", StartDate: "12/11/2026 12:00 AM" },
+        { ...base, EventId: 3, Title: "Late Start Friday", StartDate: "12/11/2026 12:00 AM", GroupId: 42 },
+        { ...base, EventId: 4, Title: "Program", StartDate: "12/10/2026 9:00 AM", Location: " FAC ", Cancelled: true },
+        { ...base, EventId: 5, Title: "Too late", StartDate: "12/30/2026 9:00 AM" },
+      ],
+      new Map([[42, new Set([101])]]),
+      [child],
+      "2026-12-10",
+      "2026-12-17",
+    );
+    expect(events).toEqual([
+      { id: "4-2026-12-10", title: "Program", date: "2026-12-10", time: "9:00 AM", location: "FAC", kids: [], game: null, cancelled: true },
+      { id: "2-2026-12-11", title: "Late Start Friday", date: "2026-12-11", time: null, location: null, kids: ["Sam"], game: null, cancelled: false },
+      { id: "1-2026-12-11", title: "Game", date: "2026-12-11", time: "6:00 PM", location: null, kids: ["Sam"], game: "at Riverside", cancelled: false },
     ]);
   });
 
