@@ -8,12 +8,12 @@ import {
   relativeDayInline,
   shortDate,
   todayIso,
+  weekdayDate,
 } from "@/lib/format";
 import type { Assignment, DashboardSnapshot, Student } from "@/lib/types";
 import KidTabs from "./KidTabs";
 
 const LOW_PERCENT = 80;
-const SCHEDULE_CHANGE = /late start|early (release|dismissal)|no school|closed|holiday|break|delay/i;
 
 interface AttentionItem {
   key: string;
@@ -72,17 +72,6 @@ function attentionItems(snapshot: DashboardSnapshot, today: string): AttentionIt
       });
     }
   }
-  for (const event of snapshot.events ?? []) {
-    if (SCHEDULE_CHANGE.test(event.title) && daysUntil(event.date, today) <= 3) {
-      items.push({
-        key: `e-${event.id}`,
-        who: null,
-        text: event.title,
-        detail: [relativeDay(event.date, today), event.time].filter(Boolean).join(" · "),
-        tone: "info",
-      });
-    }
-  }
   const next = snapshot.billingParent.upcoming.find((payment) => payment.date >= today);
   if (next && daysUntil(next.date, today) <= 7) {
     items.push({
@@ -122,7 +111,6 @@ function KidPanel({ student, snapshot, today }: { student: Student; snapshot: Da
     student.gradeLabel,
     `${student.absences} ${student.absences === 1 ? "absence" : "absences"}`,
     student.infractions > 0 ? `${student.infractions} ${student.infractions === 1 ? "infraction" : "infractions"}` : null,
-    student.cafeteria.length > 0 ? `${formatMoney(lunchCents)} lunch, last 30 days` : null,
   ].filter(Boolean);
 
   return (
@@ -200,6 +188,32 @@ function KidPanel({ student, snapshot, today }: { student: Student; snapshot: Da
             </section>
           ) : null}
 
+          {student.cafeteria.length > 0 ? (
+            <section className="card" aria-label="Lunch">
+              <h2>Lunch</h2>
+              <p className="figure">{formatMoney(lunchCents)}</p>
+              <p className="row-detail">
+                {student.cafeteria.length} {student.cafeteria.length === 1 ? "charge" : "charges"} in the last 30 days
+              </p>
+              <details>
+                <summary>Charges</summary>
+                <ul className="rows">
+                  {[...student.cafeteria]
+                    .sort((a, b) => b.chargeDate.localeCompare(a.chargeDate))
+                    .map((charge) => (
+                      <li key={`${charge.id}-${charge.chargeDate}`}>
+                        <div>
+                          <span className="row-title">{weekdayDate(charge.chargeDate)}</span>
+                          {charge.item !== "Lunch" ? <span className="row-detail">{charge.item}</span> : null}
+                        </div>
+                        <span className="amount">{formatMoney(charge.amountCents)}</span>
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            </section>
+          ) : null}
+
           {notes.length > 0 ? (
             <section className="card" aria-label="Notes">
               <h2>Notes</h2>
@@ -221,44 +235,6 @@ function KidPanel({ student, snapshot, today }: { student: Student; snapshot: Da
         </div>
       </div>
     </div>
-  );
-}
-
-function ThisWeek({ snapshot, today }: { snapshot: DashboardSnapshot; today: string }) {
-  const events = snapshot.events ?? [];
-  if (events.length === 0) return null;
-  const days = [...new Set(events.map((event) => event.date))];
-  return (
-    <section className="card" aria-label="This week">
-      <h2>This week</h2>
-      {days.map((date) => (
-        <div key={date} className="group">
-          <h3>{relativeDay(date, today)}</h3>
-          <ul className="rows">
-            {events
-              .filter((event) => event.date === date)
-              .map((event) => (
-                <li key={event.id} className={event.cancelled ? "cancelled" : undefined}>
-                  <div>
-                    <span className="row-title">{event.title}</span>
-                    <span className="row-detail">
-                      {[event.time ?? "All day", event.game, event.location].filter(Boolean).join(" · ")}
-                    </span>
-                  </div>
-                  <span className="event-tags">
-                    {event.cancelled ? <span className="tag tag-bad">Canceled</span> : null}
-                    {event.kids.map((kid) => (
-                      <span key={kid} className="who">
-                        {kid}
-                      </span>
-                    ))}
-                  </span>
-                </li>
-              ))}
-          </ul>
-        </div>
-      ))}
-    </section>
   );
 }
 
@@ -362,8 +338,6 @@ export default function Dashboard({ snapshot }: { snapshot: DashboardSnapshot })
           </>
         )}
       </section>
-
-      <ThisWeek snapshot={snapshot} today={today} />
 
       {snapshot.students.length > 1 ? (
         <KidTabs

@@ -8,7 +8,6 @@ import type {
   CafeteriaCharge,
   Grade,
   ParentBilling,
-  SchoolEvent,
   Score,
   StudentBilling,
   TeacherNote,
@@ -215,98 +214,6 @@ export function mapNotes(rows: PortalNote[], children: PortalChild[]): TeacherNo
       ];
     })
     .sort((a, b) => b.noteDate.localeCompare(a.noteDate));
-}
-
-export interface PortalCalendar {
-  CalendarId: string;
-  PresetTypeId: number;
-  ChildName?: string | null;
-  Filters?: { CalendarId: string; FilterLeadPk: number }[] | null;
-}
-
-export interface PortalEvent {
-  EventId: number;
-  Title: string;
-  StartDate: string;
-  AllDay: boolean;
-  Location: string | null;
-  Opponent: string | null;
-  HomeAway: string | null;
-  EventType: string | null;
-  Cancelled: boolean;
-  GroupId: number;
-}
-
-// Assignments (4) and class schedules (5) are covered elsewhere; school-wide
-// athletics (9) lists every team's games, which is noise for most families.
-const SKIPPED_CALENDAR_TYPES = new Set([4, 5, 9]);
-
-/** Calendar filters to request, and which kids each group belongs to. */
-export function eventFilters(calendars: PortalCalendar[]): {
-  filterString: string;
-  kidIdsByGroup: Map<number, Set<number>>;
-} {
-  const ids: string[] = [];
-  const kidIdsByGroup = new Map<number, Set<number>>();
-  for (const calendar of calendars) {
-    if (SKIPPED_CALENDAR_TYPES.has(calendar.PresetTypeId)) continue;
-    const kidId = calendar.ChildName ? Number(calendar.CalendarId.split("_")[0]) : null;
-    for (const filter of calendar.Filters ?? []) {
-      ids.push(filter.CalendarId);
-      if (kidId) {
-        const kids = kidIdsByGroup.get(filter.FilterLeadPk) ?? new Set<number>();
-        kidIdsByGroup.set(filter.FilterLeadPk, kids.add(kidId));
-      }
-    }
-  }
-  return { filterString: [...new Set(ids)].join(","), kidIdsByGroup };
-}
-
-function minutes(time: string | null): number {
-  const match = time ? /^(\d{1,2}):(\d{2})\s*([AP]M)$/i.exec(time) : null;
-  if (!match) return -1;
-  return ((Number(match[1]) % 12) + (match[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + Number(match[2]);
-}
-
-/** Calendar events between `from` and `to` (ISO dates), deduped, soonest first. */
-export function mapEvents(
-  events: PortalEvent[],
-  kidIdsByGroup: Map<number, Set<number>>,
-  children: PortalChild[],
-  from: string,
-  to: string,
-): SchoolEvent[] {
-  const byKey = new Map<string, SchoolEvent>();
-  for (const event of events) {
-    const start = parsePortalDateTime(event.StartDate);
-    if (!start || start.date < from || start.date > to) continue;
-    const title = stripHtml(event.Title);
-    const key = `${title.toLowerCase()}|${start.date}`;
-    const kids = [...(kidIdsByGroup.get(event.GroupId) ?? [])]
-      .map((id) => children.find((child) => child.Id === id))
-      .filter((child): child is PortalChild => Boolean(child))
-      .map((child) => child.NickName || child.FirstName);
-    const existing = byKey.get(key);
-    if (existing) {
-      existing.kids = [...new Set([...existing.kids, ...kids])];
-      continue;
-    }
-    const time = event.AllDay || !start.time || /^12:00\s*AM$/i.test(start.time) ? null : start.time;
-    byKey.set(key, {
-      id: `${event.EventId}-${start.date}`,
-      title,
-      date: start.date,
-      time,
-      location: event.Location?.trim() || null,
-      kids,
-      game:
-        event.EventType === "Game" && event.Opponent
-          ? `${event.HomeAway === "Away" ? "at" : "vs"} ${event.Opponent}`
-          : null,
-      cancelled: Boolean(event.Cancelled),
-    });
-  }
-  return [...byKey.values()].sort((a, b) => a.date.localeCompare(b.date) || minutes(a.time) - minutes(b.time));
 }
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
