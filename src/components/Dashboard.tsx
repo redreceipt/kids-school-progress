@@ -104,7 +104,7 @@ function dueGroups(assignments: Assignment[], today: string): { label: string; i
 function KidPanel({ student, snapshot, today }: { student: Student; snapshot: DashboardSnapshot; today: string }) {
   const groups = dueGroups(student.assignments, today);
   const scores = (student.recentScores ?? []).slice(0, 8);
-  const notes = snapshot.notes.filter((note) => note.studentId === student.id);
+  const notes = snapshot.notes.filter((note) => note.studentId === student.id).slice(0, 5);
   const lunchCents = student.cafeteria.reduce((sum, charge) => sum + charge.amountCents, 0);
   const facts = [
     student.gradeLabel,

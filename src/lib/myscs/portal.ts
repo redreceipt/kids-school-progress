@@ -10,6 +10,7 @@ import type {
   ParentBilling,
   Score,
   StudentBilling,
+  TeacherNote,
 } from "../types";
 
 export interface PortalChild {
@@ -183,11 +184,42 @@ export function parsePortalDateTime(value: string): { date: string; time: string
   };
 }
 
+export interface PortalNote {
+  CommentId: string;
+  StudentUserId: number;
+  CommentType: string;
+  SubjectLine: string;
+  Comment: string;
+  AuthorName: string;
+  CreatedDate: string;
+}
+
+/** Official notes (teacher notes) from officialnote/InboxExternal, newest first. */
+export function mapNotes(rows: PortalNote[], children: PortalChild[]): TeacherNote[] {
+  return rows
+    .flatMap((row) => {
+      const created = parsePortalDateTime(row.CreatedDate);
+      if (!created) return [];
+      const child = children.find((c) => c.Id === row.StudentUserId);
+      return [
+        {
+          id: row.CommentId,
+          studentId: String(row.StudentUserId),
+          studentFirstName: child ? child.NickName || child.FirstName : "",
+          title: stripHtml(row.SubjectLine) || row.CommentType.replace(/^\[[^\]]*\]\s*/, ""),
+          body: htmlToText(row.Comment),
+          author: row.AuthorName,
+          noteDate: created.date,
+        },
+      ];
+    })
+    .sort((a, b) => b.noteDate.localeCompare(a.noteDate));
+}
+
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-/** Plain text from portal HTML; decodes entities, including double-encoded ones. */
-export function stripHtml(html: string): string {
-  let text = html.replace(/<[^>]*>/g, " ");
+function decodeEntities(text: string): string {
+  // Two passes: the portal sometimes double-encodes.
   for (let pass = 0; pass < 2; pass += 1) {
     text = text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, code: string) =>
       code[0] !== "#"
@@ -195,7 +227,22 @@ export function stripHtml(html: string): string {
         : String.fromCodePoint(Number.parseInt(code.slice(code[1] === "x" ? 2 : 1), code[1] === "x" ? 16 : 10)),
     );
   }
-  return text.replace(/\s+/g, " ").trim();
+  return text;
+}
+
+/** One line of plain text from portal HTML. */
+export function stripHtml(html: string): string {
+  return decodeEntities(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+/** Plain text from portal HTML, keeping paragraph and line breaks. */
+export function htmlToText(html: string): string {
+  return decodeEntities(html.replace(/<(br|\/p|\/div|\/li)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, ""))
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export function countAbsences(

@@ -16,6 +16,7 @@ import {
   mapAssignments,
   mapCafeteria,
   mapGrades,
+  mapNotes,
   mapParentBilling,
   mapScores,
   mapStudentBilling,
@@ -24,6 +25,7 @@ import {
   uniqueChildren,
   type PortalChild,
   type PortalClass,
+  type PortalNote,
   type PortalScore,
   type TmsAccounts,
   type TmsActivity,
@@ -235,6 +237,17 @@ export class MyScsClient {
       return null;
     });
     const now = new Date();
+    const toDate = encodeURIComponent(now.toLocaleDateString("en-US"));
+    const notes = await this.getJson<PortalNote[]>(
+      `/api/officialnote/InboxExternal/?format=json&currentInd=1&statusXml=&commentTypeXml=&fromDate=&toDate=${toDate}&searchText=&studentUserId=&categoryId=&fromParentUnread=false&sortBy=1`,
+      jar,
+    )
+      .then((rows) => mapNotes(rows, children))
+      .catch((error: unknown) => {
+        this.log(`[myscs] notes failed: ${error instanceof Error ? error.message : error}`);
+        warnings.push("Teacher notes could not be loaded.");
+        return [];
+      });
     const students = await Promise.all(
       children.map((child) => this.fetchStudent(child, jar, warnings)),
     );
@@ -250,7 +263,7 @@ export class MyScsClient {
         ? mapParentBilling(billing.accounts, billing.upcoming, billing.activity)
         : { totalDueCents: 0, dueDate: null, accountBalanceCents: null, upcoming: [], payments: [] },
       cafeteriaWeeks: [],
-      notes: [],
+      notes,
       pulledAtIso: now.toISOString(),
       demo: false,
       warnings,
