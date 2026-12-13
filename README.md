@@ -123,8 +123,12 @@ trust that browser, it emails the parent a 6-digit code; the parent
 enters it there and the server finishes the sign-in. Data is then
 read from the portal's JSON endpoints (`src/lib/myscs/client.ts`).
 
-There is no Sign in with Apple: the mySCS portal sign-in does not offer
-it.
+Only Blackbaud ID's email-and-password sign-in is supported. If Blackbaud
+hands the account to Google, Microsoft, Apple, Facebook or an
+organization's SSO, the sign-in stops with a message and nothing is
+typed there. The email is only typed on the school's portal, and the
+password and code only into Blackbaud ID's own frames
+(`app.blackbaud.com`, `id.blackbaud.com`).
 
 ### Sessions
 

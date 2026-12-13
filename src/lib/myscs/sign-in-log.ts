@@ -4,8 +4,11 @@
  * durations, and fixed labels. Never URLs, hosts, page text, cookies,
  * codes, passwords, emails, or error messages.
  */
-const EXITS = ["ok", "needs-code", "alert", "timeout", "error", "expired"] as const;
-const PAGES = ["blackbaud-signin", "blackbaud", "portal", "portal-login", "myschoolapp", "other"] as const;
+const EXITS = ["ok", "needs-code", "alert", "timeout", "error", "expired", "unsupported"] as const;
+const PAGES = [
+  "blackbaud-signin", "blackbaud", "portal", "portal-login", "myschoolapp",
+  "google", "microsoft", "apple", "facebook", "browser-error", "other",
+] as const;
 const LABELS = new Set<unknown>([
   ...EXITS,
   ...PAGES,
@@ -30,7 +33,12 @@ export interface SignInStep {
   ms?: number;
   /** verify only: time the sign-in sat parked waiting for the code. */
   waitedMs?: number;
-  /** Where the browser was at exit. */
+  /**
+   * Where the browser was at exit. google/microsoft/apple/facebook are
+   * those providers' sign-in hosts; browser-error is Chromium's error page.
+   * unsupported exits: the page left the portal and Blackbaud, or a
+   * password/code box was outside Blackbaud ID; nothing was typed there.
+   */
   page?: PageKind;
   passwordSeen?: boolean;
   passwordSent?: boolean;
@@ -64,17 +72,31 @@ export function logSignInStep(step: SignInStep): void {
   log(`[auth] sign-in-step ${JSON.stringify(line)}`);
 }
 
-export function pageKind(rawUrl: string, portalHost: string): PageKind {
+/** Sign-in pages of the providers Blackbaud ID hands social or SSO accounts to. */
+const PROVIDERS = new Map<string, PageKind>([
+  ["accounts.google.com", "google"],
+  ["login.microsoftonline.com", "microsoft"],
+  ["login.live.com", "microsoft"],
+  ["appleid.apple.com", "apple"],
+  ["www.facebook.com", "facebook"],
+  ["m.facebook.com", "facebook"],
+]);
+
+/** Coarse page category. Only HTTPS on the default port counts; lookalikes are "other". */
+export function pageKind(rawUrl: string, portalOrigin: string): PageKind {
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
     return "other";
   }
-  if (url.host === portalHost) return url.hash.startsWith("#login") ? "portal-login" : "portal";
+  if (url.protocol === "chrome-error:") return "browser-error";
+  if (url.protocol !== "https:" || url.port) return "other";
+  if (url.origin === portalOrigin) return url.hash.startsWith("#login") ? "portal-login" : "portal";
   if (url.hostname.endsWith(".myschoolapp.com")) return "myschoolapp";
   if (url.hostname === "app.blackbaud.com" && url.pathname.startsWith("/signin")) {
     return "blackbaud-signin";
   }
-  return url.hostname.endsWith(".blackbaud.com") ? "blackbaud" : "other";
+  if (url.hostname.endsWith(".blackbaud.com")) return "blackbaud";
+  return PROVIDERS.get(url.hostname) ?? "other";
 }
