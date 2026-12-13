@@ -12,8 +12,9 @@
  * MAX_BROWSERS sign-ins (running or waiting for a code) run at once.
  */
 import { randomBytes } from "node:crypto";
-import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright";
+import { chromium, errors, type Browser, type Frame, type Locator, type Page } from "playwright";
 import type { PortalCookie } from "../session";
+import { logSignInStep, pageKind, type SignInExit, type SignInStep } from "./sign-in-log";
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const STEP_TIMEOUT_MS = 60 * 1000;
@@ -29,6 +30,7 @@ interface Login {
   page: Page;
   password: string;
   portalHost: string;
+  parkedAt?: number;
 }
 
 // globalThis: Next.js route handlers run in separate module realms.
@@ -77,6 +79,7 @@ export async function finishBrowserLogin(
 ): Promise<BrowserLoginResult> {
   const login = pending.get(loginId);
   if (!login) {
+    logSignInStep({ mode: "verify", exit: "expired", expired: "browser" });
     return { status: "failed", message: "The sign-in expired. Please sign in again." };
   }
   pending.delete(loginId);
@@ -91,14 +94,36 @@ export async function finishBrowserLogin(
  */
 async function advance(login: Login, code: string | null): Promise<BrowserLoginResult> {
   const { browser, page, password, portalHost } = login;
-  let passwordSent = false;
-  let codeSent = false;
+  const started = Date.now();
+  const step: Omit<SignInStep, "exit"> = {
+    mode: code === null ? "login" : "verify",
+    waitedMs: login.parkedAt && started - login.parkedAt,
+    passwordSeen: false,
+    passwordSent: false,
+    codeSeen: false,
+    codeSent: false,
+    codeVisible: false,
+    alert: false,
+    callback: false,
+    sessionCookie: false,
+  };
+  const log = (exit: SignInExit, error?: SignInStep["error"]) =>
+    logSignInStep({
+      ...step,
+      exit,
+      error,
+      ms: Date.now() - started,
+      page: pageKind(page.url(), portalHost),
+    });
   try {
     for (const deadline = Date.now() + STEP_TIMEOUT_MS; Date.now() < deadline; ) {
       const url = new URL(page.url());
       if (url.host === portalHost && !url.hash.startsWith("#login")) {
+        step.callback = true;
         const cookies = await page.context().cookies(url.origin);
-        if (cookies.some((cookie) => cookie.name === "t")) {
+        step.sessionCookie = cookies.some((cookie) => cookie.name === "t");
+        if (step.sessionCookie) {
+          log("ok");
           await browser.close();
           return {
             status: "ok",
@@ -110,28 +135,36 @@ async function advance(login: Login, code: string | null): Promise<BrowserLoginR
       const codeInput = await firstVisible(page, (frame) =>
         frame.getByLabel(/pin code|confirmation code/i),
       );
-      if (codeInput && !codeSent) {
-        if (!code) return park(login);
+      step.codeVisible = Boolean(codeInput);
+      step.codeSeen ||= step.codeVisible;
+      if (codeInput && !step.codeSent) {
+        if (!code) {
+          log("needs-code");
+          return park(login);
+        }
         await codeInput.locator.fill(code);
         await codeInput.frame.getByRole("button", { name: /confirm/i }).click();
-        codeSent = true;
+        step.codeSent = true;
       }
 
       const passwordInput = await firstVisible(page, (frame) =>
         frame.locator("input[type=password]"),
       );
-      if (passwordInput && !passwordSent) {
+      step.passwordSeen ||= Boolean(passwordInput);
+      if (passwordInput && !step.passwordSent) {
         await passwordInput.locator.fill(password);
         await passwordInput.locator.press("Enter");
-        passwordSent = true;
+        step.passwordSent = true;
       }
 
-      if (passwordSent || codeSent) {
+      if (step.passwordSent || step.codeSent) {
         const alert = await firstVisible(page, (frame) =>
           frame.locator("[role=alert], .error.pageLevel, .error.itemLevel"),
         );
+        step.alert ||= Boolean(alert);
         const message = (await alert?.locator.innerText().catch(() => ""))?.trim();
         if (message) {
+          log("alert");
           await browser.close();
           return { status: "failed", message };
         }
@@ -139,9 +172,18 @@ async function advance(login: Login, code: string | null): Promise<BrowserLoginR
       await page.waitForTimeout(500);
     }
   } catch (error) {
+    log(
+      "error",
+      error instanceof errors.TimeoutError
+        ? "playwright-timeout"
+        : browser.isConnected()
+          ? "other"
+          : "browser-closed",
+    );
     await browser.close();
     throw error;
   }
+  log("timeout");
   await browser.close();
   return { status: "failed", message: "Blackbaud sign-in did not finish. Please try again." };
 }
@@ -153,7 +195,7 @@ function park(login: Login): BrowserLoginResult {
     void login.browser.close();
   }, PENDING_TTL_MS);
   timer.unref();
-  pending.set(loginId, { ...login, timer });
+  pending.set(loginId, { ...login, parkedAt: Date.now(), timer });
   return {
     status: "needs-code",
     loginId,
