@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { finishBrowserLogin } from "@/lib/myscs/browser-login";
 import { isMyScsError, publicMessage } from "@/lib/myscs/errors";
+import { logSignInStep } from "@/lib/myscs/sign-in-log";
 import {
   SESSION_COOKIE_NAME,
   destroySession,
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
   const sessionId = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const session = await getSession(sessionId);
   if (!session) {
+    logSignInStep({ mode: "verify", exit: "expired", expired: sessionId ? "session" : "no-cookie" });
     return NextResponse.json(
       { status: "failed", message: "No sign-in in progress. Please sign in again." },
       { status: 401 },
@@ -46,6 +48,7 @@ export async function POST(request: Request) {
     );
   }
   if (pending.expiresAt < Date.now()) {
+    logSignInStep({ mode: "verify", exit: "expired", expired: "verification" });
     await updateSession(sessionId as string, { pendingVerification: null });
     return NextResponse.json(
       {

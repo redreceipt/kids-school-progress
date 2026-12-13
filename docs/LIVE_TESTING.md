@@ -24,6 +24,9 @@ adding a school. Do any capture in your own browser, on your own account.
    appear. Enter the code and confirm the dashboard loads.
 4. If sign-in fails, read the server log (`[auth] ...`, `[myscs] ...`).
    Sign-in screens are driven by `src/lib/myscs/browser-login.ts`.
+   Each sign-in step logs one `[auth] sign-in-step {...}` line saying
+   how far it got; the fields are documented in
+   `src/lib/myscs/sign-in-log.ts`.
 
 ## 2. Capture what the portal actually sends (browser devtools)
 
