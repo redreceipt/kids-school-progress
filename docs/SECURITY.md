@@ -19,6 +19,12 @@
   route checks the session cookie first.
 - The dashboard is `noindex`, excluded from `robots.txt` and the
   sitemap, so no student data is ever crawled.
+- The sign-in browser types the parent's email only on the school's
+  `https://<school>.myschoolapp.com` page, and the password and code only
+  into frames on `https://app.blackbaud.com` or `https://id.blackbaud.com`
+  while the page itself is on one of those. Anywhere else (Google,
+  Microsoft, Apple, Facebook, SSO, lookalike or plain-HTTP pages), it
+  stops without typing (`src/lib/myscs/browser-login.ts`).
 - Each sign-in drives a headless browser and may email the parent a
   code, so sign-in is limited: 10 attempts per IP per 15 minutes, 5 per
   email per hour, and 3 sign-in browsers at once (`src/lib/rate-limit.ts`,
