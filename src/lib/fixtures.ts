@@ -39,13 +39,26 @@ function score(id: number, title: string, subject: string, daysAgo: number, poin
   };
 }
 
-/** One lunch per past school day (Mon–Fri), newest first. */
+/** One lunch per past school day (Mon–Fri), newest first, with item names
+ * like the billing page's itemized Odin rows carry. */
+const LUNCH_ITEMS: Record<number, string> = {
+  300: "Water",
+  350: "Premium Ice Cream",
+  450: "Pizza Slice PEPPERONI",
+  475: "Chicken Sandwich",
+};
+
 function lunches(startId: number, amounts: number[]): CafeteriaCharge[] {
   const date = new Date();
   return amounts.map((amountCents, index) => {
     do date.setDate(date.getDate() - 1);
     while (date.getDay() % 6 === 0);
-    return { id: startId + index, item: "Lunch", amountCents, chargeDate: date.toLocaleDateString("en-CA") };
+    return {
+      id: startId + index,
+      item: LUNCH_ITEMS[amountCents] ?? "Lunch",
+      amountCents,
+      chargeDate: date.toLocaleDateString("en-CA"),
+    };
   });
 }
 
