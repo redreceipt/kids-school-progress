@@ -67,7 +67,7 @@ npm run lint       # eslint
 
 ## Deploy on Vercel
 
-> Sign-in drives a headless Chromium (Playwright), which Vercel functions
+> Sign-in and the lunch item-name read drive a headless Chromium (Playwright), which Vercel functions
 > do not ship. Until that is solved, deploy on a VM or container instead:
 > `npm ci && npx playwright install --with-deps chromium && npm run build && npm start`.
 
