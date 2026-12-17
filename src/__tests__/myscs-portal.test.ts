@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   countAbsences,
+  dedupeBillingItems,
+  extractItemsFromJsonPayloads,
   mapAssignments,
   mapCafeteria,
   mapGrades,
@@ -8,11 +10,13 @@ import {
   mapParentBilling,
   mapScores,
   mapStudentBilling,
+  parseBillingActivityRows,
   recentScores,
   parsePortalDateTime,
   stripHtml,
   subjectName,
   uniqueChildren,
+  type BillingActivityItem,
   type PortalAssignment,
   type TmsAccounts,
   type TmsActivity,
@@ -199,6 +203,141 @@ describe("portal mapping", () => {
   it("maps a child's recent lunch charges by name", () => {
     expect(mapCafeteria(activity, child, new Date("2026-12-10T12:00:00Z"))).toEqual([
       { id: "2026-12-08-0", item: "Lunch", amountCents: 450, chargeDate: "2026-12-08" },
+    ]);
+  });
+
+  it("names a lunch charge from the matching itemized billing-page row", () => {
+    const items: BillingActivityItem[] = [
+      { studentName: "Samuel Sample", chargeDate: "2026-12-08", item: "Premium Ice Cream", amountCents: 450 },
+    ];
+    expect(mapCafeteria(activity, child, new Date("2026-12-10T12:00:00Z"), 30, items)).toEqual([
+      { id: "2026-12-08-0", item: "Premium Ice Cream", amountCents: 450, chargeDate: "2026-12-08" },
+    ]);
+  });
+
+  it("keeps Lunch when the itemized row does not match date, amount, or child", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+    const wrongDate: BillingActivityItem[] = [
+      { studentName: "Samuel Sample", chargeDate: "2026-12-07", item: "Water", amountCents: 450 },
+    ];
+    const wrongAmount: BillingActivityItem[] = [
+      { studentName: "Samuel Sample", chargeDate: "2026-12-08", item: "Water", amountCents: 180 },
+    ];
+    const wrongChild: BillingActivityItem[] = [
+      { studentName: "Demo Sample", chargeDate: "2026-12-08", item: "Water", amountCents: 450 },
+    ];
+    for (const items of [wrongDate, wrongAmount, wrongChild]) {
+      expect(mapCafeteria(activity, child, now, 30, items)[0].item).toBe("Lunch");
+    }
+    // No student on the row: date and amount alone are enough.
+    const unnamed: BillingActivityItem[] = [
+      { studentName: "", chargeDate: "2026-12-08", item: "Water", amountCents: 450 },
+    ];
+    expect(mapCafeteria(activity, child, now, 30, unnamed)[0].item).toBe("Water");
+  });
+
+  it("uses each itemized row once and never names another child's charge", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+    const demoChild = { Id: 102, FirstName: "Demo", LastName: "Sample" };
+    const items: BillingActivityItem[] = [
+      { studentName: "Samuel Sample", chargeDate: "2026-12-08", item: "Premium Ice Cream", amountCents: 450 },
+      { studentName: "Demo Sample", chargeDate: "2026-12-07", item: "Water", amountCents: 450 },
+    ];
+    expect(mapCafeteria(activity, child, now, 30, items)[0].item).toBe("Premium Ice Cream");
+    expect(mapCafeteria(activity, demoChild, now, 30, items)[0].item).toBe("Water");
+    // Two identical charges, one itemized row: only the first is named.
+    const doubled: TmsActivity[] = [
+      { date: "2026-12-08", billing_account_names: ["Samuel Sample"], amount: 4.5, description: "Charge - Odin - Lunch", activity_type: "Charge" },
+      { date: "2026-12-08", billing_account_names: ["Samuel Sample"], amount: 4.5, description: "Charge - Odin - Lunch", activity_type: "Charge" },
+    ];
+    const named = mapCafeteria(doubled, child, now, 30, items.slice(0, 1));
+    expect(named.map((charge) => charge.item)).toEqual(["Premium Ice Cream", "Lunch"]);
+  });
+});
+
+describe("billing-page itemized rows", () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  const names = ["Samuel Sample", "Demo Sample"];
+
+  it("reads item names out of table rows and single-line rows", () => {
+    expect(
+      parseBillingActivityRows(
+        [
+          { cells: ["Tue, Dec 8", "Charge - Odin - Premium Ice Cream", "$2.90"] },
+          { cells: ["Samuel Sample", "12/8/2026", "Water", "$1.80"] },
+          { cells: ["Tue, Dec 8 Charge - Odin - Pizza Slice PEPPERONI $3.50"] },
+          { cells: ["2026-12-04", "Chips", "$1.75"] },
+        ],
+        names,
+        now,
+      ),
+    ).toEqual([
+      { studentName: "", chargeDate: "2026-12-08", item: "Premium Ice Cream", amountCents: 290 },
+      { studentName: "Samuel Sample", chargeDate: "2026-12-08", item: "Water", amountCents: 180 },
+      { studentName: "", chargeDate: "2026-12-08", item: "Pizza Slice PEPPERONI", amountCents: 350 },
+      { studentName: "", chargeDate: "2026-12-04", item: "Chips", amountCents: 175 },
+    ]);
+  });
+
+  it("drops generic Lunch rows and rows without a date or positive amount", () => {
+    expect(
+      parseBillingActivityRows(
+        [
+          { cells: ["Mon, Dec 7", "Charge - Odin - Lunch", "$1.80"] },
+          { cells: ["Mon, Dec 7", "Water"] },
+          { cells: ["Mon, Dec 7", "Water", "$0.00"] },
+          { cells: ["not a row"] },
+          { nope: true },
+        ],
+        names,
+        now,
+      ),
+    ).toEqual([]);
+    expect(parseBillingActivityRows(null, names, now)).toEqual([]);
+    expect(parseBillingActivityRows([], names, now)).toEqual([]);
+  });
+
+  it("puts a year-less December date in the previous year when it would be future", () => {
+    expect(
+      parseBillingActivityRows(
+        [{ cells: ["Dec 8", "Water", "$1.80"] }],
+        names,
+        new Date("2027-01-05T12:00:00Z"),
+      ),
+    ).toEqual([{ studentName: "", chargeDate: "2026-12-08", item: "Water", amountCents: 180 }]);
+  });
+
+  it("reads itemized rows out of JSON the billing page fetched", () => {
+    expect(
+      extractItemsFromJsonPayloads(
+        [
+          {
+            data: {
+              activity: [
+                { date: "2026-12-08", amount: 2.9, description: "Charge - Odin - Water", studentName: "Samuel Sample" },
+                { date: "2026-12-08", amount: 100, description: "Payment", studentName: "Samuel Sample" },
+              ],
+            },
+          },
+          { activity: [{ transactionDate: "12/7/2026", totalAmount: "$1.80", detail: "Odin - Chips" }] },
+          "not json at all",
+        ],
+        names,
+        now,
+      ),
+    ).toEqual([
+      { studentName: "Samuel Sample", chargeDate: "2026-12-08", item: "Water", amountCents: 290 },
+      { studentName: "", chargeDate: "2026-12-07", item: "Chips", amountCents: 180 },
+    ]);
+    expect(extractItemsFromJsonPayloads(null, names, now)).toEqual([]);
+    expect(extractItemsFromJsonPayloads({ nothing: "here" }, names, now)).toEqual([]);
+  });
+
+  it("dedupes identical itemized rows", () => {
+    const row: BillingActivityItem = { studentName: "", chargeDate: "2026-12-08", item: "Water", amountCents: 180 };
+    expect(dedupeBillingItems([row, { ...row }, { ...row, item: "Chips" }])).toEqual([
+      row,
+      { ...row, item: "Chips" },
     ]);
   });
 });
